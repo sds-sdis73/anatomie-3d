@@ -32,7 +32,7 @@ npm install            # three@0.160 (lecture FBX côté Node), meshoptimizer, p
 #   git clone --depth 1 --filter=blob:none --sparse -b PC-Version https://github.com/LluisV/Z-Anatomy.git ../sources-za/repo
 #   cd ../sources-za/repo && git sparse-checkout set --no-cone "/Resources/Descriptions/French definitions/" "/Resources/Models/FBX/SkeletalSystem100.fbx" "/Resources/Models/FBX/MuscularSystem100.fbx" "/Resources/Models/FBX/Joints100.fbx" "/Resources/Models/FBX/NervousSystem100.fbx" "/Resources/Models/FBX/Regions of human body100.fbx"
 node construire.mjs
-node ao.mjs          # ombres de contact + fibres musculaires (~35 s), À relancer après chaque construire.mjs
+node ao.mjs          # ombres de contact + fibres musculaires + courbure (~35 s), À relancer après chaque construire.mjs
 ```
 Taux d'allègement par couche : constante `RATIO` dans `construire.mjs`.
 Sources : `SOURCES_ZA=/chemin/vers/sources-za node construire.mjs` (par défaut `../sources-za`, sinon `~/Downloads/atlas-anatomie/sources-za`).
@@ -51,7 +51,7 @@ cd ../tests && node lancer.mjs --rapide   # budgets (620 k triangles, 9 Mo au d�
   Peau, nerfs et vaisseaux : découpés net au bord (marge de contexte 2,5 cm pour la peau, 0,5 cm pour nerfs et vaisseaux).
 - Niveau de détail : calculé automatiquement pour remplir le budget du démarrage (`BUDGET_DEMARRAGE`) ; les paquets à la demande
   sont limités à `BUDGET_DEMANDE` triangles.
-- `node construire.mjs` sans option ne touche qu'au corps entier (résultat identique octet pour octet à la version 1.2.1).
+- `node construire.mjs` sans option ne touche qu’au corps entier (positions et manifeste identiques à la 1.2.1 ; depuis la 1.4, normales issues du maillage complet).
 - Les fichiers des régions sont listés dans `docs/sw.js` (objet `REGIONS`) : à tenir à jour si un paquet apparaît ou disparaît
   (le test des données le signale).
 
@@ -82,6 +82,14 @@ Non reproductible : la réalité augmentée (pas d'ARKit ni de WebXR dans Safari
 - Matériau unique `tissu()` dans `app.js` : éclairage studio précalculé (matcap généré au démarrage), ombres de contact (attribut `ao`, fichiers `ao-os.bin` / `ao-muscles.bin`) et fibres musculaires (attribut `fs`, fichier `fibres-s.bin`).
 - `fs` = position « en travers des fibres » : angle autour du point de convergence pour les muscles en éventail, distance latérale à l'axe sinon. Les attaches sont regroupées par position (les étiquettes origine/terminaison de la source sont parfois inversées).
 - Le rendu des fibres exige `OES_standard_derivatives` (WebGL 1) ; sans elle, muscles lisses. Interrupteur « Fibres musculaires détaillées » dans Couches.
+- Rendu 1.4 (« réaliste ») : os beige chaud à porosité fine (bruit procédural en espace monde), creux brunis et arêtes éclaircies
+  d'après la courbure par sommet (`courbure.bin`, Int8, os puis muscles dans l'ordre du manifeste, `outils/courbure.mjs`) ;
+  muscles rouge profond, fibres fines dont la largeur suit l'écran (deux octaves fondues) ; ligaments, cartilages et tendons nacrés ;
+  ombres de contact teintées chaud ; matcap à lumière douce. L'attribut `tissu` code la famille (1 muscle, 0,75 os, 0,5 ligament,
+  0,25 tendon ; table `TISSU`). Normales calculées sur le maillage complet avant allègement (`normalesFines` dans `construire.mjs`).
+- Fond clair par défaut (`#scene` dans `style.css`, `body.fond-sombre` pour l'ancien) et peau « fantôme » (matériau `FANTOME`,
+  dessinée avant les opaques sans écrire la profondeur) quand la peau n'est pas affichée ; réglages « Silhouette de la peau » et « Fond sombre ».
+- Captures de contrôle du rendu : `node captures-rendu.mjs <suffixe>` (dans `outils/`) → `conception/captures-rendu-v3/`.
 - Prototype de réglage du rendu : `prototype/index.html` (paramètres dans l'adresse : `cible`, `dir`, `dist`, `niveau`, `cote`, `fond=clair`,
   `donnees=../docs/donnees/tronc/` pour un autre jeu, `extra=peau,nerfs,cardio` pour afficher d'autres paquets).
 
