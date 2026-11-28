@@ -443,7 +443,9 @@ function construireRegion(nomR) {
 }
 
 // ---------- Lancement ----------
-if (!MODE_REGIONS) ecrire(bruts.map(({ p, m }) => ({ p, m: alleger(m, RATIO[p.couche], MIN[p.couche]) })), OUT);
+// Corps entier : os un peu plus détaillés que le RATIO commun (1.4 : 136 k → ≈ 200 k triangles, dans le budget de 620 k au démarrage)
+const RATIO_CORPS = { os: 0.3 };
+if (!MODE_REGIONS) ecrire(bruts.map(({ p, m }) => ({ p, m: alleger(m, RATIO_CORPS[p.couche] || RATIO[p.couche], MIN[p.couche]) })), OUT);
 else for (const r of demandees) construireRegion(r);
 
 // ---------- Écriture d'un jeu de données (paquets, manifeste, fiches) ----------

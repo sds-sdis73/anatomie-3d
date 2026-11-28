@@ -7,7 +7,7 @@
   var VERSION = '1.3.0';
   // Version des DONNÉES des régions, distincte de celle de l'appli (même valeur dans sw.js) : une mise à jour de l'appli
   // n'efface pas les régions déjà gardées sur l'iPad. À changer seulement quand les fichiers des régions changent.
-  var DONNEES_REGIONS = '1.3.0';
+  var DONNEES_REGIONS = '1.4.0';
   var CACHE_REGIONS = 'anatomie3d-regions-' + DONNEES_REGIONS;
   function versionPour(dossier) { return dossier ? DONNEES_REGIONS : VERSION; }
   var DONNEES = 'donnees/';
@@ -15,12 +15,12 @@
 
   // Couleurs par classe de tissu (index stocké par sommet)
   var PALETTE = [];
-  // Famille de tissu par classe (attribut « tissu » du shader) : 1 muscle, 0,75 os, 0,5 ligament / cartilage, 0,25 tendon
-  var TISSU = { 0: 191, 1: 128, 2: 191, 3: 255, 4: 64, 5: 128, 6: 128 };
+  // Famille de tissu par classe (attribut « tissu » du shader) : 1 muscle, 0,75 os, 0,5 ligament / capsule, 0,25 tendon / cartilage
+  var TISSU = { 0: 191, 1: 64, 2: 191, 3: 255, 4: 64, 5: 128, 6: 128 };
   // Détails de rendu précalculés par outils/ao.mjs et outils/courbure.mjs (facultatifs : sans eux, rendu plus simple)
   var DETAILS = ['ao-os', 'ao-muscles', 'fibres-s', 'courbure'];
   PALETTE[0] = [212, 199, 178]; // os : beige chaud (creux brunis et arêtes éclaircies dans le shader)
-  PALETTE[1] = [184, 198, 214]; // cartilage : gris bleuté nacré
+  PALETTE[1] = [214, 212, 204]; // cartilage : blanc nacré à peine bleuté
   PALETTE[2] = [238, 230, 210]; // dent
   PALETTE[3] = [158, 50, 42];   // muscle : rouge profond
   PALETTE[4] = [232, 228, 220]; // tendon, aponévrose : blanc nacré
@@ -230,7 +230,7 @@
       var nz = Math.sqrt(Math.max(0, 1 - r2));
       var d1 = Math.max(0, nx * L1[0] + ny * L1[1] + nz * L1[2]), d2 = Math.max(0, nx * L2[0] + ny * L2[1] + nz * L2[2]);
       // lumière douce : forte part ambiante (ciel clair au-dessus, sol un peu plus sombre), lampe principale enveloppante
-      var dif = 0.36 + 0.5 * Math.pow(0.5 + 0.5 * (nx * L1[0] + ny * L1[1] + nz * L1[2]), 1.6) + 0.12 * d2 + 0.1 * (0.5 + 0.5 * ny) + 0.12 * Math.pow(1 - nz, 2.5) + 0.06 * d1;
+      var dif = 0.3 + 0.62 * Math.pow(0.5 + 0.5 * (nx * L1[0] + ny * L1[1] + nz * L1[2]), 1.8) + 0.12 * d2 + 0.1 * (0.5 + 0.5 * ny) + 0.06 * Math.pow(1 - nz, 2.5) + 0.06 * d1;
       var hd = Math.max(0, nx * H[0] + ny * H[1] + nz * H[2]);
       var sp = 0.7 * Math.pow(hd, 24) + 0.3 * Math.pow(hd, 6);
       d[i] = Math.min(255, dif / 1.4 * 255); d[i + 1] = Math.min(255, dif / 1.4 * 252); d[i + 2] = Math.min(255, dif / 1.4 * 247);
@@ -301,10 +301,8 @@
       // os : porosité fine (produit de sinus, ≈ 2 mm), creux brunis, arêtes éclaircies
       '    vec3 g = vP * 5.3;',
       '    float por = sin(g.x * 1.9 + 2.0 * sin(g.y * 1.3)) * sin(g.y * 2.1 + 2.0 * sin(g.z * 1.1)) * sin(g.z * 2.2 + 2.0 * sin(g.x * 1.7));',
-      '    vec3 g2 = vP * 1.4;',
-      '    float mar = sin(g2.x * 1.7 + sin(g2.z * 2.3)) * sin(g2.y * 1.9 + sin(g2.x * 1.3)) * sin(g2.z * 2.1 + sin(g2.y * 1.6));',
       derivees ? '    float fadeP = clamp(1.8 - length(fwidth(g)) * 1.2, 0.0, 1.0);' : '    float fadeP = 0.4;',
-      '    alb *= 1.0 + (0.1 * por * fadeP + 0.07 * mar) * (0.6 + 0.4 * tache) + 0.03 * tache;',
+      '    alb *= 1.0 + 0.1 * por * fadeP * (0.6 + 0.4 * tache) + 0.08 * tache;',
       '    alb = mix(alb, alb * vec3(0.76, 0.62, 0.48), clamp(-k * 1.5, 0.0, 1.0) * 0.85);',
       '    alb *= 1.0 + 0.16 * max(k, 0.0);',
       '    brille = 0.05;',

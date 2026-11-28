@@ -2,7 +2,7 @@
 var CACHE = 'anatomie3d-1.3.0';
 // Version des DONNÉES des régions (même valeur que DONNEES_REGIONS dans app.js), distincte de celle de l'appli :
 // une mise à jour de l'appli garde les régions déjà téléchargées sur l'iPad.
-var DONNEES_REGIONS = '1.3.0';
+var DONNEES_REGIONS = '1.4.0';
 var CACHE_REGIONS = 'anatomie3d-regions-' + DONNEES_REGIONS;
 var FICHIERS = [
   './', 'index.html', 'style.css?v=4', 'app.js?v=6', 'vendor/three.min.js', 'vendor/OrbitControls.js', 'icone-180.png',
