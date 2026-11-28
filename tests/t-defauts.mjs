@@ -40,7 +40,7 @@ export default async function (nav, url) {
     const b = await bulleTexte(page);
     r.ok(/hors connexion|pas disponible/i.test(b) && !/Chargement/.test(b), 'paquet illisible : message clair au lieu d’un chargement sans fin', b);
     html = false;
-    await page.evaluate(() => document.getElementById('b-insertions').click()); await attendre(2000);
+    await page.evaluate(() => document.getElementById('b-insertions').click()); await page.waitForFunction(() => (window.__anatomie.visiblesPar().insertions || 0) > 0, { timeout: 10000 }).catch(() => {}); // machine chargée : on attend le fichier, pas une durée fixe
     r.ok(((await visibles(page)).insertions || 0) > 0, 'paquet illisible : un nouvel essai réussit quand le fichier redevient lisible');
     await page.close();
   });
@@ -347,8 +347,111 @@ export default async function (nav, url) {
     r.ok(ta.every(t => /:manipulation$/.test(t)), 'étiquette, bandeau, panneaux, fiche, quiz, coupe, barre des systèmes, accueil : touch-action manipulation', ta.filter(t => !/:manipulation$/.test(t)).join(', '));
   });
 
+  // =================== Relecture de la 1.4.0 ===================
+  const vue = (c, p) => page.evaluate((c, p) => { const a = window.__anatomie; a.controls.target.fromArray(c); a.camera.position.fromArray(p); a.controls.update(); }, c, p);
+  // ---------- V2. Pas de traitement « os » aux jonctions muscle-tendon ----------
+  await section(r, 'V2', async () => {
+    await ui.region(page, 'corps');
+    await ui.moins(page, 'os'); // seuls muscles et tendons restent
+    await vue([-9, 30, -2], [-12, 34, -70]); await attendre(300); // mollet droit de dos : gastrocnémien et tendon calcanéen
+    const n1 = await page.evaluate(() => window.__anatomie.pixelsTraitementOs());
+    await ui.region(page, 'corps'); await ui.moins(page, 'os');
+    const n2 = await page.evaluate(() => window.__anatomie.pixelsTraitementOs());
+    r.ok(n1 === 0 && n2 === 0, 'muscles et tendons : aucun pixel ne reçoit le motif des os aux jonctions', 'mollet : ' + n1 + ' px, corps entier : ' + n2 + ' px');
+    await ui.plus(page, 'os');
+  });
+  // ---------- V3. Qualité du rendu : automatique, maximale, allégée ----------
+  await section(r, 'V3', async () => {
+    await ui.region(page, 'corps');
+    const q = () => page.evaluate(() => window.__anatomie.qualite ? window.__anatomie.qualite() : null);
+    // des gestes précédents (Chrome sans écran, plus lent) ont pu déjà déclencher le rendu allégé : on repart du rendu complet
+    await page.evaluate(() => { if (window.__anatomie.reinitialiserQualite) window.__anatomie.reinitialiserQualite(); });
+    const q0 = await q();
+    r.ok(q0 && q0.reglage === 'auto' && !q0.allege, 'qualité du rendu : réglage automatique, rendu complet tant que la fluidité suffit', JSON.stringify(q0));
+    await page.evaluate(() => window.__anatomie.mesureFluidite(20, 2500));
+    const q1 = await q(), b1 = await bulleTexte(page);
+    await page.evaluate(() => window.__anatomie.mesureFluidite(15, 3000));
+    const q2 = await q();
+    r.ok(q1 && q1.allege && /Rendu allégé/.test(b1) && q2.annonces === 1, 'moins de 28 images/s pendant 2 s : rendu allégé, annoncé une seule fois', JSON.stringify([q1, b1, q2]));
+    await page.evaluate(() => window.__anatomie.info()); // la variante allégée se compile et se dessine
+    await ui.ouvrirPanneau(page, 'reglages');
+    await page.evaluate(() => document.querySelector('#choix-qualite [data-q="max"]').click()); await attendre(300);
+    await page.evaluate(() => window.__anatomie.mesureFluidite(10, 4000));
+    const q3 = await q();
+    await page.evaluate(() => document.querySelector('#choix-qualite [data-q="allegee"]').click()); await attendre(300);
+    const q4 = await q();
+    await page.evaluate(() => document.querySelector('#choix-qualite [data-q="auto"]').click()); await attendre(300);
+    await ui.fermerPanneaux(page);
+    r.ok(q3 && !q3.allege && q3.reglage === 'max' && q4.allege, '« Maximale » ne bascule jamais ; « Allégée » allège toujours', JSON.stringify([q3, q4]));
+  });
+  // ---------- V4. Ouvrir la barre garde le zoom ----------
+  await section(r, 'V4', async () => {
+    await ui.region(page, 'membre-inferieur'); await ui.fermerBarre(page);
+    await ui.allerRegion(page, 'Genou', 'Droit');
+    const avant = await page.evaluate(() => { const a = window.__anatomie; return a.camera.position.distanceTo(a.controls.target); });
+    await ui.ouvrirBarre(page); await attendre(900);
+    const e = await page.evaluate(() => {
+      const a = window.__anatomie, z = a.zoneLibre(), p = a.manifeste().pieces.find(x => x.en === 'Patella' && x.cote === 'D');
+      const v = new THREE.Vector3(p.c[0], p.c[1], p.c[2]).project(a.camera), x = (v.x + 1) / 2 * innerWidth, y = (1 - v.y) / 2 * innerHeight;
+      return { d: a.camera.position.distanceTo(a.controls.target), dedans: x > z.g && x < z.d && y > z.h && y < z.b, x: Math.round(x), z };
+    });
+    r.ok(Math.abs(e.d - avant) < 0.5 && e.dedans, 'ouvrir la barre garde le zoom sur le genou, qui reste dans la zone libre', JSON.stringify({ avant, e }));
+  });
+  // ---------- V5. Barre de dessin et panneau de coupe dans l'écran, paysage et portrait ----------
+  await section(r, 'V5', async () => {
+    const dans = sel => page.evaluate(s => { const r2 = document.querySelector(s).getBoundingClientRect(); return { ok: r2.width > 0 && r2.left >= 0 && r2.right <= innerWidth && r2.top >= 0 && r2.bottom <= innerHeight, l: Math.round(r2.left), d: Math.round(r2.right), w: innerWidth }; }, sel);
+    const res = [];
+    for (const [w, h] of [[1024, 768], [768, 1024]]) {
+      await page.setViewport({ width: w, height: h, deviceScaleFactor: 2, hasTouch: true, isMobile: true }); await attendre(800);
+      await ui.region(page, 'corps');
+      await ui.ouvrirBarre(page); await ui.dessin(page, true); res.push(['dessin ' + w, await dans('#barre-dessin')]); await ui.dessin(page, false);
+      await ui.ouvrirBarre(page); await ui.coupe(page, 'sagittal'); res.push(['coupe ' + w, await dans('#p-coupe')]); await ui.coupe(page, null);
+    }
+    await page.setViewport({ width: 1024, height: 768, deviceScaleFactor: 2, hasTouch: true, isMobile: true }); await attendre(800);
+    r.ok(res.every(x => x[1].ok), 'barre de dessin et panneau de coupe entièrement dans l’écran, barre des systèmes ouverte, en paysage et en portrait', JSON.stringify(res));
+  });
+  // ---------- V6. Endoscope : silhouette masquée et fond sombre ----------
+  await section(r, 'V6', async () => {
+    await ui.region(page, 'corps');
+    await ui.basculer(page, 'endoscope');
+    const on = await page.evaluate(() => ({ sombre: document.body.classList.contains('fond-sombre'), silhouette: window.__anatomie.silhouetteVisible() }));
+    await ui.basculer(page, 'endoscope');
+    const off = await page.evaluate(() => ({ sombre: document.body.classList.contains('fond-sombre'), silhouette: window.__anatomie.silhouetteVisible() }));
+    r.ok(on.sombre && !on.silhouette && !off.sombre && off.silhouette, 'endoscope : fond sombre et silhouette masquée, puis retour au fond clair', JSON.stringify({ on, off }));
+  });
+  // ---------- V8. Libellé de l'onglet sans writing-mode (mal dimensionné par Safari 12) ----------
+  await section(r, 'V8', async () => {
+    await ui.fermerBarre(page);
+    const e = await page.evaluate(() => {
+      const b = document.getElementById('b-systemes').getBoundingClientRect(), t = document.querySelector('#b-systemes .onglet-texte'), l = t.getBoundingClientRect();
+      return { dedans: l.left >= b.left && l.right <= b.right && l.top >= b.top && l.bottom <= b.bottom && l.height > l.width, mode: getComputedStyle(t).writingMode, l: [l.left, l.top, l.width, l.height].map(Math.round), b: [b.left, b.top, b.width, b.height].map(Math.round) };
+    });
+    r.ok(e.dedans && e.mode === 'horizontal-tb', 'onglet : libellé vertical tourné (sans writing-mode) et contenu dans l’onglet', JSON.stringify(e));
+  });
+  // ---------- V9. Silhouette discrète sur fond clair ----------
+  await section(r, 'V9', async () => {
+    await ui.region(page, 'squelette');
+    const alphas = await page.evaluate(() => { const a = window.__anatomie, l = []; for (let y = 140; y < 660; y += 20) for (let x = 330; x < 700; x += 5) { if (!a.viser(x, y)) { const al = a.pixel(x, y); if (al > 0) l.push(al); } } return l; });
+    const tri = alphas.slice().sort((a, b) => a - b), max = tri.length ? tri[Math.floor(tri.length * 0.75)] : 0; // 75e centile : quelques pixels de bord sont mal visés
+    r.ok(alphas.length > 20 && max <= 160, 'fond clair : la silhouette de la peau reste discrète (opacité ≤ 0,6)', alphas.length + ' points, opacité (75e centile) ' + (max / 255).toFixed(2));
+  });
+
   r.ok(!erreurs.length, 'défauts d’interface : aucune erreur dans la console', erreurs.slice(0, 4).join(' | '));
   await page.close();
+
+  // ---------- V7. Cache de régions orphelin (page de l'ancienne version restée ouverte) ----------
+  await section(r, 'V7', async () => {
+    const { page: pg } = await ouvrirAppli(nav, url);
+    await pg.evaluate(async () => { const c = await caches.open('anatomie3d-regions-1.3.0'); await c.put('donnees/tronc/os.bin?v=1.3.0', new Response('ancien')); });
+    await pg.reload({ waitUntil: 'load' });
+    await pg.waitForFunction(() => window.__anatomie && window.__anatomie.pret, { timeout: 60000 });
+    await attendre(1500);
+    const ks = await pg.evaluate(() => caches.keys());
+    const v = await pg.evaluate(() => window.__anatomie.versionDonneesSW ? window.__anatomie.versionDonneesSW() : 'absent');
+    r.ok(ks.indexOf('anatomie3d-regions-1.3.0') < 0, 'au démarrage, un cache de régions d’une autre version de données est purgé', ks.join(', '));
+    r.ok(v === '1.4.0', 'l’appli connaît la version de données du service worker actif (pour ne pas garder une région d’une autre version)', String(v));
+    await pg.close();
+  });
 
   // =================== Retours sur l'iPad après la 1.3.0 ===================
   // ---------- R2. Barre des systèmes : cibles assez grandes et espacées pour le doigt ----------

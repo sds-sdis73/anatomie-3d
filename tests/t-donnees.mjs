@@ -118,4 +118,29 @@ for (const jeu of jeux) {
   r.ok(!manquants.length, jeu.nom + ' : tous ses fichiers sont mis en cache pour le hors connexion', 'oubliés : ' + manquants.join(', '));
 }
 
+// Installation d'une nouvelle version sur un iPad qui garde déjà des régions : les caches périmés doivent être purgés
+// AVANT de télécharger la nouvelle version, sinon le quota d'iOS 12 (≈ 50 Mo) est dépassé et la mise à jour échoue en silence
+{
+  const journal = [], gestionnaires = {};
+  const bacI = {
+    self: { addEventListener: (t, f) => { gestionnaires[t] = f; }, skipWaiting: async () => { journal.push('skipWaiting'); }, clients: { claim: async () => {} } },
+    location: { origin: 'http://ipad' }, URL, Response: function () {}
+  };
+  bacI.caches = {
+    keys: async () => { journal.push('keys'); return ['anatomie3d-1.3.0', 'anatomie3d-regions-1.3.0', bacI.CACHE, bacI.CACHE_REGIONS, 'autre-site']; },
+    delete: async k => { journal.push('delete:' + k); return true; },
+    open: async k => { journal.push('open:' + k); return { addAll: async () => { journal.push('addAll'); }, put: async () => {} }; },
+    match: async () => undefined
+  };
+  vm.runInNewContext(sw, bacI);
+  let attente = null;
+  if (gestionnaires.install) gestionnaires.install({ waitUntil: p => { attente = p; } });
+  try { await attente; } catch (e) { journal.push('erreur:' + e.message); }
+  const iAjout = journal.indexOf('addAll');
+  const purgeAvant = k => { const i = journal.indexOf('delete:' + k); return i >= 0 && i < iAjout; };
+  r.ok(iAjout >= 0 && purgeAvant('anatomie3d-1.3.0') && purgeAvant('anatomie3d-regions-1.3.0')
+    && journal.indexOf('delete:' + bacI.CACHE_REGIONS) < 0 && journal.indexOf('delete:autre-site') < 0,
+    'sw.js : à l’installation, l’ancienne appli et les régions d’une autre version de données sont purgées avant le téléchargement (quota iOS)', journal.join(' > '));
+}
+
 export default r;

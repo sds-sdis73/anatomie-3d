@@ -28,8 +28,19 @@ Object.keys(REGIONS).forEach(function (r) {
 // fichier d'une région (donnees/<region>/…) : gardé par l'appli dans le cache des régions, pas dans celui de l'appli
 function estRegion(chemin) { return /\/donnees\/[^\/]+\//.test(chemin); }
 
+// Purge AVANT de télécharger : sur un iPad qui garde déjà des régions, l'ancienne appli + les anciennes régions + la nouvelle
+// version dépasseraient le quota de Safari 12 (≈ 50 Mo) et la mise à jour échouerait sans message.
+function purger() {
+  return caches.keys().then(function (ks) {
+    return Promise.all(ks.filter(function (k) { return /^anatomie3d-/.test(k) && k !== CACHE && k !== CACHE_REGIONS; }).map(function (k) { return caches.delete(k); }));
+  });
+}
 self.addEventListener('install', function (e) {
-  e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(FICHIERS); }).then(function () { return self.skipWaiting(); }));
+  e.waitUntil(purger().then(function () { return caches.open(CACHE); }).then(function (c) { return c.addAll(FICHIERS); }).then(function () { return self.skipWaiting(); }));
+});
+// l'appli demande la version des données des régions du service worker actif (pour ne pas garder une région d'une autre version)
+self.addEventListener('message', function (e) {
+  if (e.data === 'version-donnees' && e.ports && e.ports[0]) e.ports[0].postMessage(DONNEES_REGIONS);
 });
 // On ne supprime que les caches d'appli périmés et les caches de régions d'une autre version de données.
 self.addEventListener('activate', function (e) {

@@ -193,7 +193,12 @@
     if (document.body.classList.contains('sur-accueil')) { anim = null; return; } // rien à dessiner sous l'accueil
     if (anim) etapeAnimation();
     renderer.render(scene, camera);
-    if (mesure) mesure.n++;
+    if (mesure) {
+      var tm = performance.now();
+      if (mesure.dernier && tm - mesure.dernier > 250) { mesure.t0 = tm; mesure.n = 0; } // doigt immobile : pas d'images à compter
+      mesure.n++; mesure.dernier = tm;
+      if (tm - mesure.t0 > 2000) evaluerFluidite(mesure.n * 1000 / (tm - mesure.t0), tm - mesure.t0);
+    }
     placerEtiquette();
     if (anim) demanderRendu();
   }
@@ -245,11 +250,14 @@
       'precision highp float;',
       'uniform mat4 modelMatrix, modelViewMatrix, projectionMatrix; uniform mat3 normalMatrix;',
       'attribute vec3 position, normal, color; attribute float ao, tissu, fs, cb;',
-      'varying vec3 vN, vC, vP; varying float vAo, vT, vS, vK;',
+      'varying vec3 vN, vC, vP; varying float vAo, vS, vK; varying vec4 vF;',
       avecCoupe ? 'varying vec3 vNm;' : '',
       'void main() {',
       '  vP = (modelMatrix * vec4(position, 1.0)).xyz;',
-      '  vN = normalize(normalMatrix * normal); vC = color; vAo = ao; vT = tissu; vS = fs; vK = cb;',
+      '  vN = normalize(normalMatrix * normal); vC = color; vAo = ao; vS = fs; vK = cb;',
+      // famille de tissu → poids (muscle, os, ligament / capsule, tendon / cartilage), interpolés entre sommets :
+      // une jonction muscle-tendon mélange les deux traitements au lieu de traverser celui des os
+      '  vF = vec4(step(0.875, tissu), step(0.625, tissu) - step(0.875, tissu), step(0.375, tissu) - step(0.625, tissu), step(0.125, tissu) - step(0.375, tissu));',
       avecCoupe ? '  vNm = mat3(modelMatrix) * normal;' : '',
       '  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);',
       '}'].join('\n');
@@ -258,58 +266,71 @@
   // Deux variantes du même shader : sans coupe (celle de la 1.2, inchangée) et avec coupe.
   // La variante avec coupe contient un « discard » : sur la puce de l'iPad mini 2, sa seule présence prive le GPU
   // de l'élimination des surfaces cachées ; on ne l'utilise donc que lorsqu'une coupe est posée.
-  function construireFS(avecCoupe) {
+  // Bruit précalculé (64 × 64, répété) : remplace les sinus, coûteux pour la puce A7 de l'iPad mini 2
+  function creerBruit() {
+    var T = 64, d = new Uint8Array(T * T * 4), g = 1234567;
+    for (var i = 0; i < d.length; i++) { g = (g * 16807) % 2147483647; d[i] = g % 256; }
+    var t = new THREE.DataTexture(d, T, T, THREE.RGBAFormat);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true;
+    return t;
+  }
+  UNI.bruit = { value: creerBruit() };
+  // Fragment shader : avecCoupe (plan de coupe), diag (tests : montre où s'applique le traitement des os),
+  // allege (rendu allégé : ni marbrures ni porosité, fibres sur une seule octave)
+  function construireFS(avecCoupe, diag, allege) {
     return [
       derivees ? '#extension GL_OES_standard_derivatives : enable' : '',
       'precision highp float;',
-      'uniform sampler2D matcap; uniform float fibresOn, endo, opacite; uniform vec3 ajout; uniform vec2 ecran;',
+      'uniform sampler2D matcap, bruit; uniform float fibresOn, endo, opacite; uniform vec3 ajout; uniform vec2 ecran;',
       avecCoupe ? 'uniform vec4 coupe; uniform vec3 cameraPosition; varying vec3 vNm;' : '',
-      'varying vec3 vN, vC, vP; varying float vAo, vT, vS, vK;',
-      'float h(float n) { return fract(sin(n * 0.1031 + 7.13) * 43758.5453); }',
-      'float bruit(float x) { float i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f); return mix(h(i), h(i + 1.0), f); }',
+      'varying vec3 vN, vC, vP; varying float vAo, vS, vK; varying vec4 vF;',
+      'float h(float n) { return texture2D(bruit, vec2((mod(n, 64.0) + 0.5) / 64.0, 0.5 / 64.0)).g; }', // valeur par faisceau
+      'float bruit1(float x) { return texture2D(bruit, vec2(x / 64.0, 0.27)).b; }',                       // bruit lissé le long des fibres
       'void main() {',
       avecCoupe ? '  if (dot(vP, coupe.xyz) > coupe.w) discard;' : '',
       '  vec3 n = normalize(vN);',
       '  vec4 m = texture2D(matcap, vec2(n.x * 0.49 + 0.5, n.y * 0.49 + 0.5));',
       '  vec3 alb = vC; float brille = 0.08; float k = vK;',
-      // taches lentes en espace monde (cm) : rompent l'uniformité, communes à tous les tissus
-      '  vec3 q = vP * 0.9;',
-      '  float tache = sin(q.x * 1.3 + sin(q.y * 1.1)) * sin(q.y * 1.7 + sin(q.z * 1.3)) * sin(q.z * 1.5 + sin(q.x * 0.9));',
-      // vT : 1 = muscle, 0,75 = os, 0,5 = ligament / cartilage, 0,25 = tendon / aponévrose, 0 = autre
-      '  if (vT > 0.875) {',
+      // dérivées calculées une fois, hors de toute branche (non définies dans un « if » non uniforme)
+      derivees ? '  float fu = max(fwidth(vS), 1e-5); float fp = max(length(fwidth(vP)), 1e-5);' : '',
+      // taches lentes en espace monde (cm), communes à tous les tissus
+      allege ? '  float tache = 0.0;' : '  float tache = (texture2D(bruit, vP.xy * 0.05).r + texture2D(bruit, vP.yz * 0.05 + 0.37).g + texture2D(bruit, vP.zx * 0.05 + 0.71).b) * 0.6667 - 1.0;',
+      '  if (vF.x > 0.01) {', // muscle
+      '    vec3 a = alb; float br = brille;',
       derivees ? [
       '    if (fibresOn > 0.5) {',
-      '      float u = vS; float fw = max(fwidth(u), 1e-5);',
-      '      float fiable = smoothstep(0.3, 0.6, fw / max(length(fwidth(vP)), 1e-5));',
-      // faisceaux (bandes de 3 mm séparées par un sillon)
+      '      float u = vS; float fiable = smoothstep(0.3, 0.6, fu / fp);',
       '      float fx = u * 3.2; float cell = floor(fx);',
       '      float bord = abs(fract(fx) - 0.5) * 2.0;',
-      '      float fadeG = clamp(1.6 - fwidth(fx) * 3.0, 0.0, 1.0) * fiable;',
+      '      float fadeG = clamp(1.6 - fu * 9.6, 0.0, 1.0) * fiable;',
       '      float sillon = smoothstep(0.8, 1.0, bord) * (0.5 + 0.5 * h(cell * 3.7));',
-      // fibres fines : leur largeur suit l'écran (≈ 3 pixels) entre 0,15 et 2,5 mm, deux octaves fondues
-      '      float lv = log2(0.3 / fw); float l0 = floor(lv);',
-      '      float f0 = exp2(clamp(l0, 2.0, 6.0)); float t = l0 < 6.0 ? lv - l0 : 0.0;',
       '      float o = h(cell) * 9.0;',
-      '      float fib = mix(bruit(u * f0 + o), bruit(u * f0 * 2.0 + o + 3.0), t);',
-      '      float fadeF = clamp(1.5 - fw * f0 * 2.2, 0.0, 1.0) * fiable * (0.75 + 0.25 * tache);',
-      '      alb *= mix(1.0, 0.92 + 0.14 * h(cell), fadeG) * mix(1.0, 0.78 + 0.36 * fib, fadeF) * (1.0 - 0.3 * sillon * fadeG);',
-      '      brille = 0.06 + 0.1 * fib * fadeF;',
+      allege ? '      float f0 = 16.0; float fib = bruit1(u * f0 + o);' : [
+      // fibres fines : leur largeur suit l'écran (≈ 3 pixels) entre 0,15 et 2,5 mm, deux octaves fondues
+      '      float lv = log2(0.3 / fu); float l0 = floor(lv);',
+      '      float f0 = exp2(clamp(l0, 2.0, 6.0)); float t = l0 < 6.0 ? lv - l0 : 0.0;',
+      '      float fib = mix(bruit1(u * f0 + o), bruit1(u * f0 * 2.0 + o + 3.0), t);'].join('\n'),
+      '      float fadeF = clamp(1.5 - fu * f0 * 2.2, 0.0, 1.0) * fiable * (0.75 + 0.25 * tache);',
+      '      a *= mix(1.0, 0.92 + 0.14 * h(cell), fadeG) * mix(1.0, 0.78 + 0.36 * fib, fadeF) * (1.0 - 0.3 * sillon * fadeG);',
+      '      br = 0.06 + 0.1 * fib * fadeF;',
       '    }'].join('\n') : '',
-      '    alb *= 1.0 + 0.14 * k + 0.04 * tache;',
-      '  } else if (vT > 0.625) {',
-      // os : porosité fine (produit de sinus, ≈ 2 mm), creux brunis, arêtes éclaircies
-      '    vec3 g = vP * 5.3;',
-      '    float por = sin(g.x * 1.9 + 2.0 * sin(g.y * 1.3)) * sin(g.y * 2.1 + 2.0 * sin(g.z * 1.1)) * sin(g.z * 2.2 + 2.0 * sin(g.x * 1.7));',
-      derivees ? '    float fadeP = clamp(1.8 - length(fwidth(g)) * 1.2, 0.0, 1.0);' : '    float fadeP = 0.4;',
-      '    alb *= 1.0 + 0.1 * por * fadeP * (0.6 + 0.4 * tache) + 0.08 * tache;',
-      '    alb = mix(alb, alb * vec3(0.76, 0.62, 0.48), clamp(-k * 1.5, 0.0, 1.0) * 0.85);',
-      '    alb *= 1.0 + 0.16 * max(k, 0.0);',
-      '    brille = 0.05;',
-      '  } else if (vT > 0.125) {',
-      // ligaments, cartilages, tendons : nacré (reflet plus large, liseré bleuté sur les bords)
-      '    alb *= 0.96 + 0.06 * tache;',
-      '    brille = vT > 0.375 ? 0.16 : 0.22;',
-      '    alb += vec3(0.02, 0.04, 0.08) * (1.0 - n.z) * (vT > 0.375 ? 1.0 : 0.5);',
+      '    a *= 1.0 + 0.14 * k + 0.04 * tache;',
+      '    alb = mix(alb, a, vF.x); brille = mix(brille, br, vF.x);',
+      '  }',
+      '  if (vF.y > 0.01) {', // os : porosité fine, creux brunis, arêtes éclaircies
+      '    vec3 a = alb;',
+      allege ? '' : [
+      '    float por = texture2D(bruit, vP.xy * 1.6).a + texture2D(bruit, vP.yz * 1.6 + 0.5).r - 1.0;',
+      derivees ? '    float fadeP = clamp(1.8 - fp * 6.4, 0.0, 1.0);' : '    float fadeP = 0.4;',
+      '    a *= 1.0 + 0.2 * por * fadeP * (0.6 + 0.4 * tache) + 0.08 * tache;'].join('\n'),
+      '    a = mix(a, a * vec3(0.76, 0.62, 0.48), clamp(-k * 1.5, 0.0, 1.0) * 0.85);',
+      '    a *= 1.0 + 0.16 * max(k, 0.0);',
+      '    alb = mix(alb, a, vF.y); brille = mix(brille, 0.05, vF.y);',
+      '  }',
+      '  float nac = vF.z + vF.w;',
+      '  if (nac > 0.01) {', // ligaments, capsules (vF.z), tendons, cartilages (vF.w) : nacré, liseré bleuté sur les bords
+      '    vec3 a = alb * (0.96 + 0.06 * tache) + vec3(0.02, 0.04, 0.08) * (1.0 - n.z) * (vF.z + 0.5 * vF.w) / nac;',
+      '    alb = mix(alb, a, nac); brille = mix(brille, (0.16 * vF.z + 0.22 * vF.w) / nac, nac);',
       '  }',
       // ombres de contact marquées, teintées chaud (creux brun-rouge plutôt que gris)
       '  float occ = mix(0.1, 1.0, pow(clamp(vAo, 0.0, 1.0), 1.3));',
@@ -320,19 +341,28 @@
         + ' * max(smoothstep(0.15, 0.5, dot(normalize(vNm), coupe.xyz)), smoothstep(0.0, 8.0, dot(cameraPosition, coupe.xyz) - coupe.w)));' : '',
       '  vec3 occC = occ * mix(vec3(0.86, 0.64, 0.56), vec3(1.0), occ);',
       '  vec3 col = alb * m.rgb * 1.4 * occC + vec3(m.a) * brille * occ + ajout;',
-      // face intérieure vue à travers la coupe : teinte unie de la tranche
       avecCoupe ? '  if (!gl_FrontFacing) col = vC * vec3(0.66, 0.6, 0.58) + ajout;' : '',
       '  if (endo > 0.5) {',
       '    vec2 d = gl_FragCoord.xy / ecran - 0.5; d.x *= ecran.x / ecran.y;',
       '    col *= mix(0.06, 1.45, smoothstep(0.45, 0.04, length(d)));',
       '  }',
       '  gl_FragColor = vec4(col, opacite);',
+      // diagnostic (tests seulement) : blanc là où le traitement des os s'applique
+      diag ? '  gl_FragColor = vec4(vec3(vF.y > 0.01 ? 1.0 : 0.0), 1.0);' : '',
       '}'].join('\n');
   }
-  var FS = construireFS(false), FS_COUPE = construireFS(true);
+  var FS = construireFS(false), FS_COUPE = construireFS(true), FS_LEGER = construireFS(false, false, true), FS_COUPE_LEGER = construireFS(true, false, true);
+  // Qualité du rendu : « auto » passe en allégé si la fluidité reste sous 28 images/s pendant 2 s de geste
+  var rendu = { reglage: lirePref('qualite', 'auto'), allege: false, annonces: 0 };
+  function renduAllege() { return rendu.reglage === 'allegee' || (rendu.reglage === 'auto' && rendu.allege); }
+  function evaluerFluidite(ips, duree) {
+    if (rendu.reglage !== 'auto' || rendu.allege || duree < 2000 || ips >= 28) return;
+    rendu.allege = true; majShaders(); demanderRendu();
+    if (!rendu.annonces) { rendu.annonces++; bulle('Rendu allégé pour garder la fluidité.', 3000); }
+  }
   function tissu(o) {
     o = o || {};
-    var u = { matcap: UNI.matcap, fibresOn: UNI.fibresOn, endo: UNI.endo, ecran: UNI.ecran, coupe: UNI.coupe,
+    var u = { matcap: UNI.matcap, bruit: UNI.bruit, fibresOn: UNI.fibresOn, endo: UNI.endo, ecran: UNI.ecran, coupe: UNI.coupe,
       opacite: { value: o.opacite || 1 }, ajout: { value: new THREE.Color(o.ajout || 0x000000) } };
     var m = new THREE.RawShaderMaterial({ vertexShader: VS, fragmentShader: FS, uniforms: u,
       transparent: !!o.transparent, depthWrite: o.depthWrite !== false, side: o.side || THREE.FrontSide });
@@ -364,7 +394,7 @@
     fragmentShader: ['precision mediump float;', 'uniform float sombre; varying vec3 vN;',
       'void main() {',
       '  float b = 1.0 - abs(normalize(vN).z); b = b * b;',
-      '  float a = sombre > 0.5 ? mix(0.04, 0.4, b * b) : mix(0.72, 0.95, b * b);', // sur fond sombre : surtout le contour
+      '  float a = sombre > 0.5 ? mix(0.04, 0.4, b * b) : mix(0.25, 0.4, b * b);', // sur fond sombre : surtout le contour
       '  vec3 c = mix(vec3(1.0), vec3(0.8, 0.82, 0.85), b * b * b * (1.0 - sombre));',
       '  gl_FragColor = vec4(c * a, a);',
       '}'].join('\n'),
@@ -376,20 +406,25 @@
   etat.silhouette = lirePref('silhouette', '1') === '1';
   etat.fondSombre = lirePref('fondSombre', '0') === '1';
   function appliquerFond() {
-    classe(document.body, 'fond-sombre', etat.fondSombre);
-    FANTOME.uniforms.sombre.value = etat.fondSombre ? 1 : 0;
+    var sombre = etat.fondSombre || etat.endoscope; // l'endoscope éclaire dans le noir
+    classe(document.body, 'fond-sombre', sombre);
+    FANTOME.uniforms.sombre.value = sombre ? 1 : 0;
     demanderRendu();
   }
   var shaderCoupe = false;
-  function basculerShaderCoupe(on) {
-    if (on === shaderCoupe) return;
-    shaderCoupe = on;
+  function majShaders() {
+    var l = renduAllege();
     for (var k in MAT) {
       var m = MAT[k];
-      m.fragmentShader = on ? FS_COUPE : FS; m.vertexShader = on ? VS_COUPE : VS;
-      m.side = on && m.userData.cotePlein ? THREE.DoubleSide : m.userData.side;
+      m.fragmentShader = shaderCoupe ? (l ? FS_COUPE_LEGER : FS_COUPE) : (l ? FS_LEGER : FS);
+      m.vertexShader = shaderCoupe ? VS_COUPE : VS;
+      m.side = shaderCoupe && m.userData.cotePlein ? THREE.DoubleSide : m.userData.side;
       m.needsUpdate = true;
     }
+  }
+  function basculerShaderCoupe(on) {
+    if (on === shaderCoupe) return;
+    shaderCoupe = on; majShaders();
   }
   function materiauPour(p) {
     if (fantome[p.id]) return FANTOME;
@@ -652,7 +687,22 @@
     M.pieces.forEach(function (p) { paq[p.paquet] = true; });
     return l.concat(Object.keys(paq).map(function (n) { return n + '.bin'; })).map(function (f) { return 'donnees/' + dossier + f + '?v=' + DONNEES_REGIONS; });
   }
+  // version des données des régions connue du service worker actif (null : inconnue, pas de service worker)
+  function versionDonneesSW() {
+    return new Promise(function (ok) {
+      var c = navigator.serviceWorker && navigator.serviceWorker.controller;
+      if (!c || !window.MessageChannel) return ok(null);
+      var canal = new MessageChannel(), fini = false;
+      canal.port1.onmessage = function (e) { fini = true; ok(e.data); };
+      setTimeout(function () { if (!fini) ok(null); }, 1500);
+      c.postMessage('version-donnees', [canal.port2]);
+    });
+  }
   function garderRegion(dossier, recus) {
+    // un service worker d'une autre version de données (page ancienne restée ouverte) : on ne garde rien
+    versionDonneesSW().then(function (v) { if (v && v !== DONNEES_REGIONS) gardes[dossier] = 'autre version'; else garderRegionMaintenant(dossier, recus); });
+  }
+  function garderRegionMaintenant(dossier, recus) {
     recus = recus || {};
     if (!window.caches || gardes[dossier] === 'en cours' || gardes[dossier] === 'complète') return;
     var urls = fichiersRegion(dossier), cache = null;
@@ -777,7 +827,7 @@
       if (etat.masques[p.id]) v = false;
       if (v && coupee(p)) v = false;
       if (p.couche === 'peau') { // silhouette quand la peau n'est pas affichée (pas en isolement, coupe ni insertions)
-        var f = !v && etat.silhouette && !etat.isole && !modeIns && !etat.coupe && !etat.masques[p.id];
+        var f = !v && etat.silhouette && !etat.endoscope && !etat.isole && !modeIns && !etat.coupe && !etat.masques[p.id];
         if (f !== !!fantome[p.id]) { fantome[p.id] = f; m.material = materiauPour(p); m.renderOrder = f ? -1 : 3; }
         if (f) v = true;
       }
@@ -1345,14 +1395,17 @@
   var bordBarre = -1; // bord droit de la barre (onglet compris), lu une fois par état
   function largeurBarre() { if (bordBarre < 0) bordBarre = el('barre-sys').getBoundingClientRect().right; return bordBarre; }
   function ouvrirBarreSys(ouverte, recadrer) {
+    var bord0 = el('barre-sys').getBoundingClientRect().right;
     classe(document.body, 'sys-ouverte', ouverte);
     el('b-systemes').setAttribute('aria-expanded', ouverte ? 'true' : 'false');
     ecrirePref('barreSys', ouverte ? '1' : '0');
     bordBarre = -1; tailleEtiq = null;
-    var R = recadrer ? REGIONS_ACC[etat.region] : null; // (REGIONS_ACC n'existe pas encore au démarrage)
-    if (recadrer && M && R && !R.classique && !document.body.classList.contains('sur-accueil')) { // corps entier : vue d'ensemble inchangée
-      var d = camera.position.clone().sub(controls.target).normalize();
-      cadrerRegion(false, [d.x, d.y, d.z]);
+    if (recadrer && M && !document.body.classList.contains('sur-accueil')) {
+      // la zone libre se décale de la moitié de la largeur gagnée ou perdue : on décale la vue d'autant, sans changer le zoom
+      var dx = (el('barre-sys').getBoundingClientRect().right - bord0) / 2;
+      var u = 2 * camera.position.distanceTo(controls.target) * Math.tan(camera.fov * Math.PI / 360) / window.innerHeight;
+      var dec = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0).multiplyScalar(-dx * u);
+      animerCamera(controls.target.clone().add(dec), camera.position.clone().add(dec), 350);
     }
     demanderRendu();
   }
@@ -1369,10 +1422,17 @@
   }
   function appliquerLumiere() {
     UNI.endo.value = etat.endoscope ? 1 : 0;
-    demanderRendu();
+    appliquerFond(); majVisibilite();
   }
   el('t-endoscope').onchange = function () { etat.endoscope = this.checked; appliquerLumiere(); };
   el('t-fibres').checked = UNI.fibresOn.value === 1;
+  var choixQualite = document.querySelectorAll('#choix-qualite button');
+  function majChoixQualite() { for (var iq = 0; iq < choixQualite.length; iq++) classe(choixQualite[iq], 'actif', choixQualite[iq].getAttribute('data-q') === rendu.reglage); }
+  for (var cq = 0; cq < choixQualite.length; cq++) choixQualite[cq].onclick = function () {
+    rendu.reglage = this.getAttribute('data-q'); ecrirePref('qualite', rendu.reglage); majChoixQualite(); majShaders(); demanderRendu();
+  };
+  majChoixQualite();
+  if (renduAllege()) majShaders();
   el('t-fibres').onchange = function () { UNI.fibresOn.value = this.checked ? 1 : 0; ecrirePref('fibres', this.checked ? '1' : '0'); demanderRendu(); };
   el('t-silhouette').onchange = function () { etat.silhouette = this.checked; ecrirePref('silhouette', this.checked ? '1' : '0'); majVisibilite(); };
   el('t-fond-sombre').onchange = function () { etat.fondSombre = this.checked; ecrirePref('fondSombre', this.checked ? '1' : '0'); appliquerFond(); };
@@ -1470,7 +1530,14 @@
   // Corps entier et squelette gardent la vue d'ensemble habituelle (déjà entière à l'écran) ; les régions sont ajustées.
   function cadrerRegion(instant, dirTab) {
     var R = REGIONS_ACC[etat.region] || REGIONS_ACC.corps;
-    if (R.classique) placer(new THREE.Vector3(0, 76, 0), dirTab || R.dir, 352, instant);
+    if (R.classique) {
+      // vue d'ensemble habituelle, centrée dans la zone libre (décalée d'autant que la barre des systèmes ouverte)
+      var d = dirTab || R.dir, dx = (zoneLibre().g - 52) / 2; // 52 : bord de la zone libre quand seul l'onglet est affiché
+      var dirV = new THREE.Vector3(d[0], d[1], d[2]).normalize();
+      var droite = new THREE.Vector3(0, 1, 0).cross(dirV).normalize();
+      var u = 2 * 352 * Math.tan(camera.fov * Math.PI / 360) / window.innerHeight;
+      placer(new THREE.Vector3(0, 76, 0).addScaledVector(droite, -dx * u), d, 352, instant);
+    }
     else cadrer(boiteRegion(), dirTab || R.dir, instant);
   }
   var SYS_ACC = {
@@ -1951,6 +2018,7 @@
   })();
 
   function debutDessin() {
+    if (document.body.classList.contains('sys-ouverte')) ouvrirBarreSys(false, true);
     etat.dessin = true;
     fermerPanneaux(); fermerMenu();
     el('p-coupe').classList.add('cache');
@@ -2148,7 +2216,7 @@
   el('b-coupe').onclick = function () {
     fermerMenu();
     var p = el('p-coupe'), ouvrir = p.classList.contains('cache');
-    if (ouvrir) { if (etat.dessin) finDessin(); fermerPanneaux(); p.classList.remove('cache'); if (!etat.coupe) poserCoupe('sagittal'); }
+    if (ouvrir) { if (etat.dessin) finDessin(); fermerPanneaux(); if (document.body.classList.contains('sys-ouverte')) ouvrirBarreSys(false, true); p.classList.remove('cache'); if (!etat.coupe) poserCoupe('sagittal'); }
     else p.classList.add('cache');
     majOutils();
   };
@@ -2189,6 +2257,12 @@
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     navigator.serviceWorker.register('sw.js').catch(function () {});
   }
+  // au démarrage : les régions gardées pour une autre version de données ne servent plus (une page ancienne a pu les recréer)
+  if (window.caches) {
+    caches.keys().then(function (ks) {
+      ks.forEach(function (k) { if (/^anatomie3d-regions-/.test(k) && k !== CACHE_REGIONS) caches['delete'](k).catch(function () {}); });
+    }).catch(function () {});
+  }
 
   // Sonde de lecture pour les tests automatiques (aucun effet sur l'usage normal)
   var sonde = window.__anatomie = {
@@ -2202,7 +2276,27 @@
     planCoupe: function () { return etat.coupe ? UNI.coupe.value.toArray() : null; },
     regionGardee: function (d) { return gardes[d] || ''; },
     boiteRegion: function () { return boiteRegion(); },
-    zoneLibre: function () { return zoneLibre(); }, camera: camera, controls: controls, renderer: renderer, scene: scene,
+    zoneLibre: function () { return zoneLibre(); },
+    qualite: function () { return { reglage: rendu.reglage, allege: renduAllege(), annonces: rendu.annonces }; },
+    mesureFluidite: function (ips, duree) { evaluerFluidite(ips, duree); },
+    reinitialiserQualite: function () { rendu.allege = false; rendu.annonces = 0; majShaders(); demanderRendu(); }, // tests : repartir du rendu complet
+    versionDonneesSW: function () { return versionDonneesSW(); },
+    // pixels recevant le traitement des os (diagnostic) : dessin avec une variante du shader qui les montre en blanc
+    pixelsTraitementOs: function () {
+      var fsDiag = construireFS(false, true), anciens = {};
+      for (var k in MAT) { anciens[k] = MAT[k].fragmentShader; MAT[k].fragmentShader = fsDiag; MAT[k].needsUpdate = true; }
+      var silh = []; // la silhouette de la peau n'utilise pas le shader des tissus : hors du comptage
+      for (var j = 0; j < meshes.length; j++) if (meshes[j] && fantome[j] && meshes[j].visible) { meshes[j].visible = false; silh.push(meshes[j]); }
+      renderer.render(scene, camera);
+      silh.forEach(function (m) { m.visible = true; });
+      var g = renderer.getContext(), w = canvas.width, h = canvas.height, b = new Uint8Array(w * h * 4), n = 0;
+      g.readPixels(0, 0, w, h, g.RGBA, g.UNSIGNED_BYTE, b);
+      for (var i = 0; i < b.length; i += 4) if (b[i + 3] > 200 && b[i] > 128 && b[i + 1] > 128) n++;
+      for (var k2 in MAT) { MAT[k2].fragmentShader = anciens[k2]; MAT[k2].needsUpdate = true; }
+      demanderRendu();
+      return n;
+    },
+    silhouetteVisible: function () { for (var i = 0; i < meshes.length; i++) if (meshes[i] && meshes[i].visible && fantome[i]) return true; return false; }, camera: camera, controls: controls, renderer: renderer, scene: scene,
     manifeste: function () { return M; },
     jeu: function () { return { dossier: jeu.dossier, region: etat.region, pieces: M ? M.pieces.length : 0 }; },
     surAccueil: function () { return document.body.classList.contains('sur-accueil'); },

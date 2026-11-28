@@ -71,11 +71,13 @@ body.dessin-ecran #calque { pointer-events: auto; }
 }
 body.sys-ouverte #sys-panneau { display: flex; }
 #b-systemes {
-  width: 44px; height: 230px; border-left: 0; border-radius: 0 14px 14px 0; color: var(--texte);
+  position: relative; width: 44px; height: 230px; border-left: 0; border-radius: 0 14px 14px 0; color: var(--texte);
   display: flex; flex-direction: column; align-items: center; justify-content: space-between; padding: 16px 0 14px;
 }
 body.sys-ouverte #b-systemes { background: var(--verre-plein); }
-.onglet-texte { -webkit-writing-mode: vertical-rl; writing-mode: vertical-rl; transform: rotate(180deg); font-size: 15px; letter-spacing: .3px; white-space: nowrap; }
+/* libellé tourné plutôt que writing-mode, que Safari 12 dimensionne mal dans une colonne flexible */
+.onglet-texte { position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%) rotate(-90deg); -webkit-transform: translate(-50%, -50%) rotate(-90deg); font-size: 15px; letter-spacing: .3px; white-space: nowrap; }
+#b-systemes svg { position: absolute; left: 10px; bottom: 14px; }
 #b-systemes svg { width: 24px; height: 24px; color: var(--texte2); }
 #sys-liste { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y; }
 .sys { padding: 6px 0 10px; border-top: 1px solid var(--bord); }
