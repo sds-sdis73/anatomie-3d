@@ -195,7 +195,7 @@
     renderer.render(scene, camera);
     if (mesure) {
       var tm = performance.now();
-      if (mesure.dernier && tm - mesure.dernier > 250) { mesure.t0 = tm; mesure.n = 0; } // doigt immobile : pas d'images à compter
+      if ((mesure.dernier && tm - mesure.dernier > 250) || tm < pauseMesure) { mesure.t0 = tm; mesure.n = 0; } // doigt immobile : pas d'images à compter
       mesure.n++; mesure.dernier = tm;
       if (tm - mesure.t0 > 2000) evaluerFluidite(mesure.n * 1000 / (tm - mesure.t0), tm - mesure.t0);
     }
@@ -355,7 +355,9 @@
   // Qualité du rendu : « auto » passe en allégé si la fluidité reste sous 28 images/s pendant 2 s de geste
   var rendu = { reglage: lirePref('qualite', 'auto'), allege: false, annonces: 0 };
   function renduAllege() { return rendu.reglage === 'allegee' || (rendu.reglage === 'auto' && rendu.allege); }
+  var pauseMesure = 0; // jusqu'à cet instant, la fluidité mesurée ne compte pas (compilation de shader, nouveau jeu)
   function evaluerFluidite(ips, duree) {
+    if (performance.now() < pauseMesure) return;
     if (rendu.reglage !== 'auto' || rendu.allege || duree < 2000 || ips >= 28) return;
     rendu.allege = true; majShaders(); demanderRendu();
     if (!rendu.annonces) { rendu.annonces++; bulle('Rendu allégé pour garder la fluidité.', 3000); }
@@ -413,6 +415,7 @@
   }
   var shaderCoupe = false;
   function majShaders() {
+    pauseMesure = performance.now() + 500;
     var l = renduAllege();
     for (var k in MAT) {
       var m = MAT[k];
@@ -659,6 +662,7 @@
       el('accueil-prog').classList.add('pret');
       progression(1, 'Modèle prêt.');
       sonde.journal.push(dossier);
+      pauseMesure = performance.now() + 500;
       sonde.pret = true;
       if (dossier) fichesP.then(function () { garderRegion(dossier, fichiersRecus); });
     }, function (e) {
@@ -1532,11 +1536,14 @@
     var R = REGIONS_ACC[etat.region] || REGIONS_ACC.corps;
     if (R.classique) {
       // vue d'ensemble habituelle, centrée dans la zone libre (décalée d'autant que la barre des systèmes ouverte)
-      var d = dirTab || R.dir, dx = (zoneLibre().g - 52) / 2; // 52 : bord de la zone libre quand seul l'onglet est affiché
+      var d = dirTab || R.dir, z = zoneLibre(), H = window.innerHeight, tg = Math.tan(camera.fov * Math.PI / 360);
+      var dx = (z.g - 52) / 2; // 52 : bord de la zone libre quand seul l'onglet est affiché
+      // distance pour que 180 cm (corps + marge de perspective) tiennent dans la hauteur de la zone libre
+      var dist = Math.max(352, 180 * H / (2 * tg * Math.max(100, z.b - z.h)));
+      var u = 2 * dist * tg / H, dy = (z.h + z.b) / 2 - H / 2; // centre de la zone libre sous le centre de l'écran
       var dirV = new THREE.Vector3(d[0], d[1], d[2]).normalize();
       var droite = new THREE.Vector3(0, 1, 0).cross(dirV).normalize();
-      var u = 2 * 352 * Math.tan(camera.fov * Math.PI / 360) / window.innerHeight;
-      placer(new THREE.Vector3(0, 76, 0).addScaledVector(droite, -dx * u), d, 352, instant);
+      placer(new THREE.Vector3(0, 85.7 + dy * u, 0).addScaledVector(droite, -dx * u), d, dist, instant);
     }
     else cadrer(boiteRegion(), dirTab || R.dir, instant);
   }
@@ -1815,6 +1822,7 @@
     classe(el('o-isoler'), 'actif', etat.outil === 'isoler' || !!etat.isole);
     classe(el('o-masquer'), 'actif', etat.outil === 'masquer');
     classe(el('b-dessin'), 'actif', etat.dessin);
+    el('b-systemes').disabled = etat.dessin || !el('p-coupe').classList.contains('cache');
     classe(el('b-coupe'), 'actif', !!etat.coupe || !el('p-coupe').classList.contains('cache'));
   }
   // Outil choisi : s'il y a une sélection, on agit dessus ; sinon on passe en mode « toucher pour… »

@@ -134,6 +134,7 @@ export default async function (nav, url) {
 
   // ---------- 6. Masquer la seule structure isolée ----------
   await section(r, '6', async () => {
+    await ui.fermerBarre(page); // vue d'ensemble centrée sur tout l'écran : (cx, cy) vise le corps
     await ui.region(page, 'corps');
     await toucher(page, cx, cy);
     await ui.action(page, 'isoler');
@@ -366,6 +367,11 @@ export default async function (nav, url) {
     const q = () => page.evaluate(() => window.__anatomie.qualite ? window.__anatomie.qualite() : null);
     // des gestes précédents (Chrome sans écran, plus lent) ont pu déjà déclencher le rendu allégé : on repart du rendu complet
     await page.evaluate(() => { if (window.__anatomie.reinitialiserQualite) window.__anatomie.reinitialiserQualite(); });
+    // juste après un changement de shader (compilation), une mesure basse est ignorée
+    await page.evaluate(() => window.__anatomie.mesureFluidite(15, 2500));
+    const qIgnore = await page.evaluate(() => window.__anatomie.qualite());
+    r.ok(!qIgnore.allege, 'mesure de fluidité ignorée dans les 500 ms qui suivent une compilation de shader', JSON.stringify(qIgnore));
+    await attendre(700);
     const q0 = await q();
     r.ok(q0 && q0.reglage === 'auto' && !q0.allege, 'qualité du rendu : réglage automatique, rendu complet tant que la fluidité suffit', JSON.stringify(q0));
     await page.evaluate(() => window.__anatomie.mesureFluidite(20, 2500));
@@ -409,6 +415,33 @@ export default async function (nav, url) {
     }
     await page.setViewport({ width: 1024, height: 768, deviceScaleFactor: 2, hasTouch: true, isMobile: true }); await attendre(800);
     r.ok(res.every(x => x[1].ok), 'barre de dessin et panneau de coupe entièrement dans l’écran, barre des systèmes ouverte, en paysage et en portrait', JSON.stringify(res));
+  });
+  // ---------- V5b. Pendant la coupe, la barre des systèmes ne s'ouvre pas (portrait) ----------
+  await section(r, 'V5b', async () => {
+    await page.setViewport({ width: 768, height: 1024, deviceScaleFactor: 2, hasTouch: true, isMobile: true }); await attendre(800);
+    await ui.region(page, 'corps'); await ui.fermerBarre(page);
+    await ui.coupe(page, 'sagittal');
+    await page.evaluate(() => document.getElementById('b-systemes').click()); await attendre(500);
+    const e = await page.evaluate(() => { const r2 = document.getElementById('p-coupe').getBoundingClientRect(); return { ouverte: document.body.classList.contains('sys-ouverte'), l: Math.round(r2.left), d: Math.round(r2.right), w: innerWidth }; });
+    await ui.coupe(page, null);
+    await page.setViewport({ width: 1024, height: 768, deviceScaleFactor: 2, hasTouch: true, isMobile: true }); await attendre(800);
+    r.ok(!e.ouverte && e.l >= 0 && e.d <= e.w, 'portrait : pendant la coupe, la barre des systèmes ne s’ouvre pas et le panneau de coupe reste dans l’écran', JSON.stringify(e));
+  });
+  // ---------- Vue d'ensemble : du crâne aux pieds dans la zone libre ----------
+  await section(r, 'VE', async () => {
+    const res = [];
+    for (const reg of ['squelette', 'corps']) for (const ouverte of [false, true]) {
+      await ui.region(page, reg);
+      if (ouverte) await ui.ouvrirBarre(page); else await ui.fermerBarre(page);
+      await ui.region(page, reg); await attendre(400);
+      res.push(await page.evaluate((reg, ouverte) => {
+        const a = window.__anatomie, z = a.zoneLibre(), pt = p => { const v = new THREE.Vector3(p[0], p[1], p[2]).project(a.camera); return [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight]; };
+        const crane = pt([0, 170.7, 0]), pied = pt([-10, 0.7, 12]), pied2 = pt([10, 0.7, 12]);
+        const ok = [crane, pied, pied2].every(q => q[0] >= z.g && q[0] <= z.d && q[1] >= z.h && q[1] <= z.b);
+        return { reg, ouverte, ok, crane: crane.map(Math.round), pied: pied.map(Math.round), z };
+      }, reg, ouverte));
+    }
+    r.ok(res.every(x => x.ok), 'squelette et corps entier : du haut du crâne au bas des pieds dans la zone libre, barre fermée et ouverte', JSON.stringify(res.filter(x => !x.ok)));
   });
   // ---------- V6. Endoscope : silhouette masquée et fond sombre ----------
   await section(r, 'V6', async () => {

@@ -138,9 +138,25 @@ for (const jeu of jeux) {
   try { await attente; } catch (e) { journal.push('erreur:' + e.message); }
   const iAjout = journal.indexOf('addAll');
   const purgeAvant = k => { const i = journal.indexOf('delete:' + k); return i >= 0 && i < iAjout; };
-  r.ok(iAjout >= 0 && purgeAvant('anatomie3d-1.3.0') && purgeAvant('anatomie3d-regions-1.3.0')
+  r.ok(iAjout >= 0 && purgeAvant('anatomie3d-regions-1.3.0') && journal.indexOf('delete:anatomie3d-1.3.0') < 0
     && journal.indexOf('delete:' + bacI.CACHE_REGIONS) < 0 && journal.indexOf('delete:autre-site') < 0,
-    'sw.js : à l’installation, l’ancienne appli et les régions d’une autre version de données sont purgées avant le téléchargement (quota iOS)', journal.join(' > '));
+    'sw.js : à l’installation, les régions d’une autre version de données sont purgées avant le téléchargement (quota iOS), l’ancienne appli est gardée', journal.join(' > '));
+}
+// Téléchargement de la nouvelle version en échec (Wi-Fi coupé, quota) : l'ancienne appli doit rester entière pour le hors connexion
+{
+  const journal = [], gestionnaires = {};
+  const bacE = { self: { addEventListener: (t, f) => { gestionnaires[t] = f; }, skipWaiting: async () => {}, clients: { claim: async () => {} } }, location: { origin: 'http://ipad' }, URL, Response: function () {} };
+  bacE.caches = {
+    keys: async () => ['anatomie3d-1.3.0', 'anatomie3d-regions-1.3.0'],
+    delete: async k => { journal.push('delete:' + k); return true; },
+    open: async () => ({ addAll: async () => { throw new Error('réseau coupé'); }, put: async () => {} }),
+    match: async () => undefined
+  };
+  vm.runInNewContext(sw, bacE);
+  let attente = null;
+  if (gestionnaires.install) gestionnaires.install({ waitUntil: p => { attente = p; } });
+  try { await attente; } catch (e) { journal.push('échec'); }
+  r.ok(journal.indexOf('échec') >= 0 && journal.indexOf('delete:anatomie3d-1.3.0') < 0, 'sw.js : si la nouvelle version ne se télécharge pas, l’ancienne appli reste en cache (hors connexion préservé)', journal.join(' > '));
 }
 
 export default r;
