@@ -4,7 +4,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.3.1';
+  var VERSION = '1.4.0';
   // Version des DONNÉES des régions, distincte de celle de l'appli (même valeur dans sw.js) : une mise à jour de l'appli
   // n'efface pas les régions déjà gardées sur l'iPad. À changer seulement quand les fichiers des régions changent.
   var DONNEES_REGIONS = '1.3.0';
@@ -49,15 +49,14 @@
     endocrinien: 'visceres', lymphatique: 'lymphatique', encephale: 'encephale', sens: 'sens', insertions: 'insertions' };
   var SYSTEMES = ['nerfs', 'encephale', 'sens', 'cardio', 'respiratoire', 'digestif', 'urinaire', 'genital', 'endocrinien', 'lymphatique'];
   var ORGANES = ['respiratoire', 'digestif', 'urinaire', 'genital', 'endocrinien'];
-  var BASCULES = ['capsules', 'peauTransp'].concat(SYSTEMES);
-  // Règle des couches, de la surface vers la profondeur
-  var COUCHES = ['peau', 'fascias', 'ms', 'mm', 'mp', 'ligaments', 'os'];
-  var NOMS_COUCHES = ['Peau', 'Fascias', 'Muscles superficiels', 'Muscles moyens', 'Muscles profonds', 'Ligaments', 'Os'];
-  function yeuxParDefaut() { return { peau: true, fascias: false, ms: true, mm: true, mp: true, ligaments: false, os: true }; }
+  var BASCULES = ['peauTransp'].concat(SYSTEMES);
+  // Couches de l'appareil locomoteur : peau, fascias, ligaments (et capsules), squelette affichés ou non ;
+  // muscles : nombre de plans affichés depuis la profondeur (0 = aucun, 1 = profonds, 2 = + moyens, 3 = + superficiels)
+  function couchesParDefaut() { return { peau: false, fascias: false, muscles: 3, ligaments: false, os: true }; }
 
   // ---------- État ----------
   var etat = {
-    regle: 2, yeux: yeuxParDefaut(), force: {}, seule: null, cote: '', capsules: false, nerfs: false, peauTransp: false,
+    couches: couchesParDefaut(), seule: null, cote: '', nerfs: false, peauTransp: false,
     encephale: false, sens: false, cardio: false, respiratoire: false, digestif: false, urinaire: false, genital: false, endocrinien: false, lymphatique: false,
     masques: {}, isole: null, transp: {}, sel: null, selection: {}, multi: false, insertions: false, outil: 'nommer',
     dessin: false, modeDessin: 'corps', couleur: '#e03131', langue2: lirePref('langue2', ''), endoscope: false, quiz: null,
@@ -202,7 +201,7 @@
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     calque.width = w * pr; calque.height = h * pr;
-    tailleEtiq = null; largCouches = -1;
+    tailleEtiq = null; bordBarre = -1;
     redessinerEcran();
     demanderRendu();
   }
@@ -671,40 +670,23 @@
     return cles;
   }
 
-  // Rang d'une pièce sur la règle des couches (0 = peau … 6 = os ; -1 = système)
-  function rangDe(p) {
-    switch (p.couche) {
-      case 'peau': return 0;
-      case 'fascias': return 1;
-      case 'muscles': return p.prof === 1 ? 4 : p.prof === 2 ? 3 : 2;
-      case 'ligaments': case 'capsules': return 5;
-      case 'os': return 6;
-    }
-    return -1;
-  }
-  // La couche i est-elle présente (pour une pièce de ce côté) ? L'autre côté que celui épluché garde ses muscles superficiels.
-  function presente(i, cote) {
-    var c = COUCHES[i];
-    if (!etat.yeux[c]) return false;
-    if (etat.force[c]) return true;
-    var r = etat.regle;
-    if (etat.cote && cote && cote !== etat.cote && r > 2) r = 2;
-    return i >= r;
-  }
-  function peauCouvre() { return etat.regle === 0 && etat.yeux.peau && !etat.peauTransp; }
+  // Plans musculaires affichés pour une pièce : du côté qu'on n'épluche pas, les muscles restent tous (superficiels compris)
+  function plansMuscles(p) { return etat.cote && p.cote && p.cote !== etat.cote ? 3 : etat.couches.muscles; }
+  function peauCouvre() { return etat.couches.peau && !etat.peauTransp; }
   function visibleSelonCouches(p) {
-    var dedans = !peauCouvre();
+    var dedans = !peauCouvre(), c = etat.couches;
     switch (p.couche) {
-      case 'peau': return presente(0, p.cote);
-      case 'muscles': case 'fascias': case 'ligaments': case 'os': return dedans && presente(rangDe(p), p.cote);
-      case 'capsules': return etat.capsules && dedans && presente(5, p.cote);
+      case 'peau': return c.peau;
+      case 'fascias': return dedans && c.fascias;
+      case 'muscles': return dedans && (p.prof || 3) <= plansMuscles(p); // prof : 1 profond, 2 moyen, 3 superficiel
+      case 'ligaments': case 'capsules': return dedans && c.ligaments;
+      case 'os': return dedans && c.os;
       case 'insertions': return false;
     }
     return !!etat[p.couche] && dedans;
   }
-  // Ancien « niveau » (4 = peau … 0 = squelette), gardé pour les vues mémorisées
-  function niveauActuel() { var r = etat.regle; return r === 0 ? 4 : r <= 2 ? 3 : r === 3 ? 2 : r === 4 ? 1 : 0; }
-  function regleDeNiveau(n) { return { 4: 0, 3: 2, 2: 3, 1: 4, 0: 5 }[n] !== undefined ? { 4: 0, 3: 2, 2: 3, 1: 4, 0: 5 }[n] : 2; }
+  // Ancien « niveau » (4 = peau, 3 à 1 = plans musculaires, 0 = squelette), gardé pour les vues mémorisées
+  function niveauActuel() { return etat.couches.peau ? 4 : etat.couches.muscles; }
   // Pièce entièrement au-delà du plan de coupe : inutile de la dessiner
   function coupee(p) {
     if (!etat.coupe) return false;
@@ -815,7 +797,7 @@
 
   // ---------- Étiquette accrochée ----------
   var etiq = el('etiquette'), fil = el('fil'), filTrait = el('fil-trait'), filPoint = el('fil-point');
-  var tailleEtiq = null, largCouches = -1, vEtiq = new THREE.Vector3();
+  var tailleEtiq = null, vEtiq = new THREE.Vector3();
   function majEtiquette() {
     var p = etat.sel;
     if (!p) { etiq.classList.add('cache'); fil.classList.add('cache'); el('legende-ins').classList.add('cache'); return; }
@@ -855,9 +837,7 @@
     vEtiq.copy(ancre).project(camera);
     var devant = vEtiq.z < 1 && Math.abs(vEtiq.x) < 1.3 && Math.abs(vEtiq.y) < 1.3;
     var px = (vEtiq.x + 1) / 2 * W, py = (1 - vEtiq.y) / 2 * H;
-    if (largCouches < 0) largCouches = el('couches').offsetWidth; // lu une fois par taille d'écran, pas à chaque image
-    var larg = largCouches;
-    var gauche = 12, droite = Math.max(gauche, W - (larg ? larg + 24 : 12) - w), haut = 74, bas = Math.max(haut, H - 92 - h);
+    var gauche = largeurBarre() + 12, droite = Math.max(gauche, W - 12 - w), haut = 74, bas = Math.max(haut, H - 92 - h); // à droite de la barre des systèmes
     var aGauche = px - 70 - w >= gauche;
     var lx = aGauche ? px - 70 - w : px + 70, ly = py - h / 2 - 50;
     lx = Math.max(gauche, Math.min(droite, lx)); ly = Math.max(haut, Math.min(bas, ly));
@@ -1113,7 +1093,7 @@
     if (!nom) return;
     l.push({
       nom: nom, cam: camera.position.toArray(), cible: controls.target.toArray(), region: etat.region, jeu: jeu.dossier,
-      niveau: niveauActuel(), regle: etat.regle, yeux: copie(etat.yeux), force: copie(etat.force), cote: etat.cote,
+      niveau: niveauActuel(), couches: copie(etat.couches), cote: etat.cote,
       bascules: BASCULES.filter(function (b) { return etat[b]; }), coupe: etat.coupe ? copie(etat.coupe) : null,
       masques: Object.keys(etat.masques), isole: etat.isole ? Object.keys(etat.isole) : null, transp: Object.keys(etat.transp)
     });
@@ -1126,13 +1106,14 @@
     return avant.then(function () {
       var memeJeu = d === jeu.dossier; // sinon (région absente), les numéros de pièces ne correspondent plus
       choisir(null);
-      if (typeof v.regle === 'number') { etat.regle = v.regle; etat.yeux = copie(v.yeux || yeuxParDefaut()); etat.force = copie(v.force || {}); }
-      else { // vue enregistrée avec la version 1.2
-        etat.regle = regleDeNiveau(v.niveau); etat.yeux = yeuxParDefaut(); etat.force = {};
-        var b0 = v.bascules || [];
-        etat.yeux.os = v.bascules ? b0.indexOf('os') >= 0 : true;
-        etat.yeux.ligaments = b0.indexOf('ligaments') >= 0 || !!v.ligaments;
-        etat.yeux.fascias = b0.indexOf('fascias') >= 0 || !!v.fascias;
+      if (v.couches) etat.couches = copie(v.couches);
+      else { // vue enregistrée avec la version 1.2 ou 1.3 : niveau d'épluchage et bascules
+        var b0 = v.bascules || [], y = v.yeux || {}, n = typeof v.niveau === 'number' ? v.niveau : 3;
+        etat.couches = couchesParDefaut();
+        etat.couches.peau = n === 4; etat.couches.muscles = n >= 3 ? 3 : n;
+        etat.couches.os = v.yeux ? y.os !== false : (v.bascules ? b0.indexOf('os') >= 0 : true);
+        etat.couches.ligaments = !!y.ligaments || b0.indexOf('ligaments') >= 0 || b0.indexOf('capsules') >= 0 || !!v.ligaments;
+        etat.couches.fascias = !!y.fascias || b0.indexOf('fascias') >= 0 || !!v.fascias;
       }
       etat.seule = null;
       etat.cote = v.cote || '';
@@ -1155,167 +1136,162 @@
   }
   function peauId() { for (var i = 0; i < M.pieces.length; i++) if (M.pieces[i].couche === 'peau') return M.pieces[i].id; return -1; }
 
-  // ---------- Règle des couches ----------
-  var HAUT_RANG = 52; // pas d'un rang de la règle : 44 px de cible + 8 px d'écart
-  var regleEl = el('regle'), rangsEl = regleEl.querySelector('.rangs');
-  var rangsDom = regleEl.querySelectorAll('.rang');
+  // ---------- Barre « Systèmes +/− » (à gauche, sur le modèle de l'application de référence) ----------
+  // Une ligne par système : « − » à gauche, grande icône au centre, « + » à droite, barre segmentée dessous.
+  // Muscles : 3 segments (profonds, moyens, superficiels) ; Organes : un segment par organe présent dans le jeu ; autres : 1.
+  var ICONES = {
+    peau: '<svg viewBox="0 0 48 48"><circle cx="24" cy="9" r="5" class="plein"/><path d="M15 18 H33 L31 31 H28 L27 44 H21 L20 31 H17 Z" class="plein"/></svg>',
+    fascias: '<svg viewBox="0 0 48 48"><path d="M8 16 C16 10 32 22 40 16"/><path d="M8 24 C16 18 32 30 40 24"/><path d="M8 32 C16 26 32 38 40 32"/></svg>',
+    muscles: '<svg viewBox="0 0 48 48"><path d="M8 36 C8 24 14 18 20 16 C22 10 28 8 31 11 C33 14 30 17 27 17 C30 20 33 22 38 22 C42 24 42 34 36 37 C28 41 16 40 8 36 Z" class="plein"/></svg>',
+    ligaments: '<svg viewBox="0 0 48 48"><rect x="17" y="4" width="14" height="15" rx="6" class="plein"/><rect x="17" y="29" width="14" height="15" rx="6" class="plein"/><path d="M19 18 V30 M24 18 V30 M29 18 V30"/></svg>',
+    os: '<svg viewBox="0 0 48 48"><path d="M24 5 C14 5 9 12 9 20 C9 26 12 29 15 30 V36 C15 38 17 40 19 40 H29 C31 40 33 38 33 36 V30 C36 29 39 26 39 20 C39 12 34 5 24 5 Z" class="plein"/><circle cx="18" cy="21" r="4" class="trou"/><circle cx="30" cy="21" r="4" class="trou"/><path d="M21 34 V39 M24 34 V39 M27 34 V39" class="trait-trou"/></svg>',
+    nerfs: '<svg viewBox="0 0 48 48"><path d="M24 4 V44"/><path d="M24 14 L12 22 L6 34 M24 14 L36 22 L42 34 M24 26 L14 34 L12 44 M24 26 L34 34 L36 44 M12 22 L8 16 M36 22 L40 16"/></svg>',
+    cardio: '<svg viewBox="0 0 48 48"><path d="M24 42 C10 32 5 24 5 16 C5 10 10 6 15 6 C19 6 22 8 24 12 C26 8 29 6 33 6 C38 6 43 10 43 16 C43 24 38 32 24 42 Z" class="plein"/></svg>',
+    organes: '<svg viewBox="0 0 48 48"><path d="M24 4 V20 M24 20 L19 24 M24 20 L29 24"/><path d="M19 13 C10 14 6 24 6 34 C6 40 10 43 15 41 C19 39 20 34 20 26 Z" class="plein"/><path d="M29 13 C38 14 42 24 42 34 C42 40 38 43 33 41 C29 39 28 34 28 26 Z" class="plein"/></svg>',
+    lymphatique: '<svg viewBox="0 0 48 48"><path d="M10 6 C16 14 14 22 22 26 C30 30 30 38 38 44"/><circle cx="14" cy="13" r="4" class="plein"/><circle cx="22" cy="26" r="4" class="plein"/><circle cx="32" cy="35" r="4" class="plein"/></svg>',
+    encephale: '<svg viewBox="0 0 48 48"><path d="M24 8 C20 4 12 5 10 11 C5 12 3 18 6 23 C3 28 6 35 12 35 C14 40 20 42 24 38 C28 42 34 40 36 35 C42 35 45 28 42 23 C45 18 43 12 38 11 C36 5 28 4 24 8 Z" class="plein"/><path d="M24 9 V38 M15 17 C18 19 18 22 15 25 M33 17 C30 19 30 22 33 25" class="trait-trou"/></svg>',
+    sens: '<svg viewBox="0 0 48 48"><path d="M4 24 C10 14 17 10 24 10 C31 10 38 14 44 24 C38 34 31 38 24 38 C17 38 10 34 4 24 Z"/><circle cx="24" cy="24" r="8" class="plein"/><circle cx="24" cy="24" r="3" class="trou"/></svg>'
+  };
+  var LIGNES_SYS = [
+    { id: 'peau', nom: 'Peau' }, { id: 'fascias', nom: 'Fascias' }, { id: 'muscles', nom: 'Muscles' },
+    { id: 'ligaments', nom: 'Ligaments et capsules' }, { id: 'os', nom: 'Squelette' }, { id: 'nerfs', nom: 'Nerfs' },
+    { id: 'cardio', nom: 'Cœur et vaisseaux' }, { id: 'organes', nom: 'Organes' }, { id: 'lymphatique', nom: 'Lymphatique' },
+    { id: 'encephale', nom: 'Encéphale' }, { id: 'sens', nom: 'Œil et oreille' }
+  ];
+  var NOMS_SYS = {}; LIGNES_SYS.forEach(function (l) { NOMS_SYS[l.id] = l.nom; });
+  function estCouche(id) { return id in etat.couches; }
+  function systemePresent(c) { return !!M && M.pieces.some(function (p) { return p.couche === c; }); }
+  function organesPresents() { return ORGANES.filter(systemePresent); }
+  // présent dans le jeu chargé ? (un système absent de la région est grisé)
+  function presentDansJeu(id) {
+    if (!M) return true;
+    if (id === 'organes') return organesPresents().length > 0;
+    if (id === 'ligaments') return systemePresent('ligaments') || systemePresent('capsules');
+    return systemePresent(id);
+  }
+  // segments allumés d'une ligne : tableau de booléens
+  function segments(id) {
+    if (id === 'muscles') return [etat.couches.muscles >= 1, etat.couches.muscles >= 2, etat.couches.muscles >= 3];
+    if (id === 'organes') { var l = organesPresents(); return (l.length ? l : ORGANES).map(function (o) { return !!etat[o]; }); }
+    return [estCouche(id) ? !!etat.couches[id] : !!etat[id]];
+  }
+  function peutPlus(id) { return presentDansJeu(id) && segments(id).some(function (b) { return !b; }); }
+  function peutMoins(id) { return presentDansJeu(id) && segments(id).some(function (b) { return b; }); }
+  // « + » : muscles = plan suivant vers la surface ; organes = organe suivant ; autres = afficher
+  function plusSys(id) {
+    if (!peutPlus(id)) return;
+    etat.seule = null; // agir sur la barre quitte « n'afficher que ce système »
+    if (id === 'muscles') etat.couches.muscles++;
+    else if (id === 'organes') { var l = organesPresents().filter(function (o) { return !etat[o]; }); etat[l[0]] = true; }
+    else if (estCouche(id)) etat.couches[id] = true;
+    else etat[id] = true;
+    if (id !== 'peau' && peauCouvre()) etat.couches.peau = false; // la peau opaque cacherait ce qu'on vient d'ajouter
+    chargerSystemesActifs();
+    apresChangementCouches();
+  }
+  // « − » : muscles = retirer le plan le plus superficiel affiché ; organes = le dernier affiché ; autres = masquer
+  function moinsSys(id) {
+    if (!peutMoins(id)) return;
+    etat.seule = null;
+    if (id === 'muscles') etat.couches.muscles--;
+    else if (id === 'organes') { var l = organesPresents().filter(function (o) { return etat[o]; }); etat[l[l.length - 1]] = false; }
+    else if (estCouche(id)) etat.couches[id] = false;
+    else etat[id] = false;
+    apresChangementCouches();
+  }
+  function instantane() { var s = {}; SYSTEMES.forEach(function (c) { s[c] = etat[c]; }); return { couches: copie(etat.couches), sys: s }; }
+  function retablir(snap) { etat.couches = copie(snap.couches); SYSTEMES.forEach(function (c) { etat[c] = snap.sys[c]; }); }
+  // Sortie du mode « n'afficher que ce système » en retrouvant l'état d'avant (recherche)
+  function quitterSeule() { if (!etat.seule) return; retablir(etat.seule.avant); etat.seule = null; }
+  // Toucher l'icône : n'afficher que ce système ; un second toucher (sur n'importe quelle icône) rétablit tout
+  function seulSysteme(id) {
+    if (!presentDansJeu(id)) return;
+    if (etat.seule) { retablir(etat.seule.avant); etat.seule = null; bulle('Tous les systèmes sont rétablis.', 1600); }
+    else {
+      var m = etat.couches.muscles;
+      etat.seule = { id: id, avant: instantane() };
+      etat.couches = { peau: false, fascias: false, muscles: 0, ligaments: false, os: false };
+      SYSTEMES.forEach(function (c) { etat[c] = false; });
+      if (id === 'muscles') etat.couches.muscles = m || 3;
+      else if (id === 'organes') organesPresents().forEach(function (o) { etat[o] = true; });
+      else if (estCouche(id)) etat.couches[id] = true;
+      else etat[id] = true;
+      bulle('Seulement : ' + NOMS_SYS[id].toLowerCase() + '. Touchez de nouveau l’icône pour tout rétablir.', 2400);
+      chargerSystemesActifs();
+    }
+    if (etat.isole) etat.isole = null;
+    apresChangementCouches();
+  }
+  var lignesDom = {};
+  function construireBarre() {
+    var liste = el('sys-liste');
+    LIGNES_SYS.forEach(function (l) {
+      var d = document.createElement('div'); d.className = 'sys'; d.setAttribute('data-sys', l.id);
+      var haut = document.createElement('div'); haut.className = 'sys-haut';
+      var mo = document.createElement('button'); mo.className = 'moins'; mo.textContent = '−'; mo.setAttribute('aria-label', 'Retirer : ' + l.nom);
+      var ic = document.createElement('button'); ic.className = 'sys-ico'; ic.innerHTML = ICONES[l.id]; ic.setAttribute('aria-label', 'N’afficher que : ' + l.nom);
+      var pl = document.createElement('button'); pl.className = 'plus'; pl.textContent = '+'; pl.setAttribute('aria-label', 'Ajouter : ' + l.nom);
+      mo.onclick = function () { moinsSys(l.id); }; pl.onclick = function () { plusSys(l.id); }; ic.onclick = function () { seulSysteme(l.id); };
+      haut.appendChild(mo); haut.appendChild(ic); haut.appendChild(pl);
+      var seg = document.createElement('div'); seg.className = 'segments';
+      var nom = document.createElement('div'); nom.className = 'sys-nom'; nom.textContent = l.nom;
+      d.appendChild(haut); d.appendChild(seg); d.appendChild(nom);
+      liste.appendChild(d);
+      lignesDom[l.id] = { d: d, moins: mo, plus: pl, ico: ic, seg: seg };
+    });
+  }
   function synchroniserCommandes() {
-    el('regle-curseur').style.top = (etat.regle * HAUT_RANG - 10) + 'px';
-    el('regle-plein').style.height = ((6 - etat.regle) * HAUT_RANG) + 'px';
-    for (var i = 0; i < rangsDom.length; i++) {
-      var c = COUCHES[i];
-      classe(rangsDom[i], 'ote', i < etat.regle && !etat.force[c]);
-      classe(rangsDom[i], 'seule', !!(etat.seule && etat.seule.i === i));
-      classe(rangsDom[i].querySelector('.oeil'), 'on', presente(i, ''));
-    }
-    var os = document.querySelectorAll('#systemes .oeil');
-    for (var j = 0; j < os.length; j++) {
-      var s = os[j].getAttribute('data-s');
-      if (s === 'organes') {
-        // seuls comptent les organes présents dans le jeu chargé (la tête n'a ni reins ni organes génitaux)
-        var dispo = M ? ORGANES.filter(systemePresent) : ORGANES;
-        var n = dispo.filter(function (o) { return etat[o]; }).length;
-        classe(os[j], 'on', n > 0 && n === dispo.length); classe(os[j], 'partiel', n > 0 && n < dispo.length);
-      } else classe(os[j], 'on', !!etat[s]);
-    }
+    LIGNES_SYS.forEach(function (l) {
+      var o = lignesDom[l.id]; if (!o) return;
+      var present = presentDansJeu(l.id), s = segments(l.id);
+      classe(o.d, 'absent', !present);
+      classe(o.d, 'seule', !!(etat.seule && etat.seule.id === l.id));
+      o.moins.disabled = !peutMoins(l.id); o.plus.disabled = !peutPlus(l.id); o.ico.disabled = !present;
+      if (o.seg.children.length !== s.length) { o.seg.innerHTML = ''; s.forEach(function () { o.seg.appendChild(document.createElement('i')); }); }
+      for (var k = 0; k < s.length; k++) o.seg.children[k].className = s[k] && present ? 'on' : '';
+    });
     var cb = document.querySelectorAll('#cote-epluche button');
-    for (var k = 0; k < cb.length; k++) classe(cb[k], 'actif', cb[k].getAttribute('data-cote') === etat.cote);
+    for (var k2 = 0; k2 < cb.length; k2++) classe(cb[k2], 'actif', cb[k2].getAttribute('data-cote') === etat.cote);
     var cl = document.querySelectorAll('#choix-langue button');
     for (var m = 0; m < cl.length; m++) classe(cl[m], 'actif', cl[m].getAttribute('data-l') === etat.langue2);
     el('t-endoscope').checked = etat.endoscope;
     el('t-peau-transp').checked = etat.peauTransp;
-    el('t-capsules').checked = etat.capsules;
   }
   function apresChangementCouches() {
     if (etat.sel && meshes[etat.sel.id] && !visibleSelonCouches(etat.sel) && !etat.isole) choisir(null);
     synchroniserCommandes(); majEtiquette(); majVisibilite();
   }
-  // Sortie du mode « seule couche » (appui long) : on retrouve les couches telles qu'elles étaient
-  function quitterSeule() {
-    if (!etat.seule) return;
-    etat.yeux = etat.seule.yeux; etat.force = etat.seule.force; etat.seule = null;
-  }
-  function regler(r) {
-    r = Math.max(0, Math.min(6, r));
-    if (r === etat.regle && !Object.keys(etat.force).length && !etat.seule) return;
-    quitterSeule();
-    etat.regle = r; etat.force = {};
-    if (etat.isole) etat.isole = null;
-    apresChangementCouches();
-  }
-  function basculerOeil(c) {
-    var i = COUCHES.indexOf(c);
-    if (presente(i, '')) { etat.yeux[c] = false; delete etat.force[c]; }
-    else { etat.yeux[c] = true; if (i < etat.regle) etat.force[c] = true; }
-    apresChangementCouches();
-  }
-  // Appui long sur une couche : n'afficher qu'elle ; un second appui long rétablit tout
-  function seuleCouche(i) {
-    if (etat.seule) {
-      etat.regle = etat.seule.regle; etat.yeux = etat.seule.yeux; etat.force = etat.seule.force; etat.seule = null;
-      bulle('Toutes les couches sont rétablies.', 1600);
-    } else {
-      etat.seule = { i: i, regle: etat.regle, yeux: copie(etat.yeux), force: copie(etat.force) };
-      etat.regle = i; etat.force = {};
-      COUCHES.forEach(function (c, k) { etat.yeux[c] = k === i; });
-      bulle('Seulement : ' + NOMS_COUCHES[i].toLowerCase() + '. Appui long pour tout rétablir.', 2200);
-    }
-    if (etat.isole) etat.isole = null;
-    apresChangementCouches();
-  }
-  var yeuxDom = regleEl.querySelectorAll('.oeil');
-  for (var yi = 0; yi < yeuxDom.length; yi++) yeuxDom[yi].onclick = function () { basculerOeil(this.getAttribute('data-c')); };
-
-  // Glisser le doigt sur la règle : un seul geste enlève ou remet les couches
-  var glisse = null;
-  function rangSous(y) { var r = rangsEl.getBoundingClientRect(); return Math.max(0, Math.min(6, Math.floor((y - r.top + 4) / HAUT_RANG))); } // l'écart compte pour moitié à chaque rang
-  function estOeil(t) { return t && t.classList && t.classList.contains('oeil'); }
-  function regleDebut(y) {
-    if (glisse) clearTimeout(glisse.minuterie);
-    glisse = { y0: y, i0: rangSous(y), bouge: false, long: false };
-    var g = glisse;
-    g.minuterie = setTimeout(function () { if (glisse === g && !g.bouge) { g.long = true; seuleCouche(g.i0); } }, 600);
-  }
-  function regleSuite(y) {
-    if (!glisse || glisse.long) return;
-    if (!glisse.bouge && Math.abs(y - glisse.y0) < 6) return;
-    glisse.bouge = true; clearTimeout(glisse.minuterie);
-    regler(rangSous(y));
-  }
-  function regleFin(annule) {
-    if (!glisse) return;
-    clearTimeout(glisse.minuterie);
-    if (!annule && !glisse.bouge && !glisse.long) regler(glisse.i0);
-    glisse = null;
-  }
-  regleEl.addEventListener('touchstart', function (e) {
-    if (e.touches.length !== 1 || estOeil(e.target)) return;
-    e.preventDefault(); regleDebut(e.touches[0].clientY);
-  }, { passive: false });
-  regleEl.addEventListener('touchmove', function (e) { if (glisse) { e.preventDefault(); regleSuite(e.touches[0].clientY); } }, { passive: false });
-  regleEl.addEventListener('touchend', function () { regleFin(false); });
-  regleEl.addEventListener('touchcancel', function () { regleFin(true); });
-
-  // ---------- Systèmes, côté, réglages ----------
   function chargerSystemesActifs() {
     SYSTEMES.forEach(function (c) {
       if (etat[c] && PAQUET_DE[c] && !paquetsPrets[PAQUET_DE[c]]) chargerPaquet(PAQUET_DE[c]).then(majVisibilite, function () { etat[c] = false; synchroniserCommandes(); });
     });
   }
-  function systemePresent(c) { return M.pieces.some(function (p) { return p.couche === c; }); }
-  function basculerSysteme(s) {
-    var allume;
-    if (s === 'organes') {
-      var dispo = ORGANES.filter(systemePresent);
-      var tous = dispo.length && dispo.every(function (o) { return etat[o]; });
-      dispo.forEach(function (o) { etat[o] = !tous; }); allume = !tous && dispo.length > 0;
-      if (!dispo.length) { bulle('Non disponible dans cette région.', 2200); synchroniserCommandes(); return; }
-    } else if (!etat[s] && !systemePresent(s)) { // ex. l'encéphale dans le tronc
-      bulle('Non disponible dans cette région.', 2200); synchroniserCommandes(); return;
-    } else { etat[s] = !etat[s]; allume = etat[s]; }
-    if (allume && peauCouvre()) etat.regle = 2;
-    chargerSystemesActifs();
-    apresChangementCouches();
+  construireBarre();
+  var cbs = document.querySelectorAll('#cote-epluche button');
+  for (var cj = 0; cj < cbs.length; cj++) {
+    cbs[cj].onclick = function () { etat.cote = this.getAttribute('data-cote'); apresChangementCouches(); };
   }
-  var yeuxSys = document.querySelectorAll('#systemes .oeil');
-  // toute la ligne d'un système est une cible (pas seulement le rond) ; le nom « Organes › » déplie la sous-liste
-  var lignesSys = document.querySelectorAll('#systemes .rang-sys');
-  for (var ys = 0; ys < lignesSys.length; ys++) lignesSys[ys].onclick = function (e) {
-    if (e.target.closest && e.target.closest('.deplier')) return;
-    basculerSysteme(this.querySelector('.oeil').getAttribute('data-s'));
-  };
-  // Panneau des couches repliable, état gardé sur l'appareil ; replié ou déplié, la région se recadre sur la place libre
-  function basculerPanneauCouches(replie, recadrer) {
-    classe(document.body, 'couches-repliees', replie);
-    var b = el('b-couches'), t = replie ? 'Afficher le panneau des couches' : 'Masquer le panneau des couches';
-    classe(b, 'actif', !replie); b.title = t; b.setAttribute('aria-label', t); b.setAttribute('aria-pressed', replie ? 'false' : 'true');
-    ecrirePref('couchesRepliees', replie ? '1' : '0');
-    largCouches = -1; tailleEtiq = null;
-    if (recadrer && M && !document.body.classList.contains('sur-accueil')) {
+  // Onglet « Systèmes +/− » : ouvre ou ferme la barre ; état gardé sur l'appareil ; la région se recadre sur la place libre
+  var bordBarre = -1; // bord droit de la barre (onglet compris), lu une fois par état
+  function largeurBarre() { if (bordBarre < 0) bordBarre = el('barre-sys').getBoundingClientRect().right; return bordBarre; }
+  function ouvrirBarreSys(ouverte, recadrer) {
+    classe(document.body, 'sys-ouverte', ouverte);
+    el('b-systemes').setAttribute('aria-expanded', ouverte ? 'true' : 'false');
+    ecrirePref('barreSys', ouverte ? '1' : '0');
+    bordBarre = -1; tailleEtiq = null;
+    var R = recadrer ? REGIONS_ACC[etat.region] : null; // (REGIONS_ACC n'existe pas encore au démarrage)
+    if (recadrer && M && R && !R.classique && !document.body.classList.contains('sur-accueil')) { // corps entier : vue d'ensemble inchangée
       var d = camera.position.clone().sub(controls.target).normalize();
       cadrerRegion(false, [d.x, d.y, d.z]);
     }
     demanderRendu();
   }
-  el('b-couches').onclick = function () { fermerMenu(); basculerPanneauCouches(!document.body.classList.contains('couches-repliees'), true); };
-  basculerPanneauCouches(lirePref('couchesRepliees', '0') === '1', false);
-  el('b-organes').onclick = function () {
-    var o = el('organes'), ouvert = o.classList.contains('cache');
-    classe(o, 'cache', !ouvert); classe(el('organes-fleche'), 'ouvert', ouvert);
-  };
-  var cbs = document.querySelectorAll('#cote-epluche button');
-  for (var cj = 0; cj < cbs.length; cj++) {
-    cbs[cj].onclick = function () { etat.cote = this.getAttribute('data-cote'); apresChangementCouches(); };
-  }
+  el('b-systemes').onclick = function () { fermerMenu(); fermerPanneaux(); ouvrirBarreSys(!document.body.classList.contains('sys-ouverte'), true); };
+  ouvrirBarreSys(lirePref('barreSys', '0') === '1', false);
   el('t-peau-transp').onchange = function () {
     etat.peauTransp = this.checked;
     var id = peauId(); if (meshes[id]) meshes[id].material = materiauPour(M.pieces[id]);
     majVisibilite();
-  };
-  el('t-capsules').onchange = function () {
-    etat.capsules = this.checked;
-    if (etat.capsules && peauCouvre()) etat.regle = 2;
-    apresChangementCouches();
   };
   var cls2 = document.querySelectorAll('#choix-langue button');
   for (var cl3 = 0; cl3 < cls2.length; cl3++) {
@@ -1363,7 +1339,7 @@
     tronc: { nom: 'Tronc', dossier: 'tronc/', dir: [0, 0.05, 1], boite: [[-23.1, 68.4, -14.8], [23.1, 154, 13.2]] },
     'membre-superieur': { nom: 'Membre supérieur', dossier: 'membre-superieur/', dir: [0, 0.05, 1], boite: [[-34, 69.8, -11.7], [34, 144.6, 10]] },
     'membre-inferieur': { nom: 'Membre inférieur', dossier: 'membre-inferieur/', dir: [0, 0.05, 1], boite: [[-18.2, -0.1, -14.4], [18.2, 103.9, 14.6]] },
-    squelette: { nom: 'Squelette', dossier: '', dir: [0, 0.05, 1], classique: true, boite: [[-33.5, 0.7, -13.1], [33.5, 170.7, 13.7]], regle: 5, ligaments: true, sous: 'os et articulations' }
+    squelette: { nom: 'Squelette', dossier: '', dir: [0, 0.05, 1], classique: true, boite: [[-33.5, 0.7, -13.1], [33.5, 170.7, 13.7]], muscles: 0, ligaments: true, sous: 'os et articulations' }
   };
   // Boîte d'une région : ce que son jeu détaillé affiche à l'ouverture (la boîte du manifeste englobe aussi des organes
   // et vaisseaux masqués au départ, ce qui rapetissait la tête) ; en repli sur le corps entier, l'étendue connue de la région.
@@ -1376,8 +1352,9 @@
   function zoneLibre() {
     var W = window.innerWidth, H = window.innerHeight, m = 8;
     var haut = el('barre-haut').getBoundingClientRect().bottom;
-    var bo = el('barre-outils').getBoundingClientRect(), co = el('couches').getBoundingClientRect();
-    return { g: m, d: (co.width ? co.left : W) - m, h: haut + m, b: (bo.height ? bo.top : H) - m };
+    var bo = el('barre-outils').getBoundingClientRect();
+    // à droite de la barre des systèmes (onglet seul ou panneau ouvert)
+    return { g: el('barre-sys').getBoundingClientRect().right + m, d: W - m, h: haut + m, b: (bo.height ? bo.top : H) - m };
   }
   var vCadre = new THREE.Vector3();
   function rectProjete(b, cible, dir, dist) {
@@ -1496,9 +1473,9 @@
     choisir(null);
     if (etat.multi) basculerMulti();
     etat.outil = 'nommer';
-    etat.regle = typeof R.regle === 'number' ? R.regle : 2; etat.cote = '';
-    etat.yeux = yeuxParDefaut(); if (R.ligaments) etat.yeux.ligaments = true;
-    etat.force = {}; etat.seule = null;
+    etat.couches = couchesParDefaut(); etat.cote = ''; etat.seule = null;
+    if (typeof R.muscles === 'number') etat.couches.muscles = R.muscles;
+    if (R.ligaments) etat.couches.ligaments = true;
     BASCULES.forEach(function (b) { etat[b] = false; });
     var anciensT = []; for (var k in etat.transp) anciensT.push(M.pieces[k]);
     etat.masques = {}; etat.isole = null; etat.transp = {};
@@ -1509,8 +1486,8 @@
     ficheEl.classList.add('cache');
     etat.coupe = null; el('p-coupe').classList.add('cache'); appliquerCoupe();
     if (systeme && systeme !== 'muscles') {
-      etat[systeme] = true; etat.regle = 6;
-      if (systeme === 'sens') etat.yeux.os = false;
+      etat[systeme] = true; etat.couches.muscles = 0; // le système choisi, sur le squelette
+      if (systeme === 'sens') etat.couches.os = false;
     }
     synchroniserCommandes(); chargerSystemesActifs(); majOutils(); majVisibilite();
   }
@@ -1580,21 +1557,15 @@
   function allerA(p) {
     quitterSeule();
     etat.isole = null; delete etat.masques[p.id];
-    var r = rangDe(p);
-    if (p.couche === 'muscles') {
-      var c = COUCHES[r]; etat.yeux[c] = true;
-      if (etat.regle === 0 || etat.regle > r) { etat.regle = r; etat.force = {}; }
-      if (etat.cote && p.cote && p.cote !== etat.cote && r > 2) etat.cote = '';
-    } else if (p.couche === 'peau') { etat.regle = 0; etat.yeux.peau = true; etat.force = {}; }
-    else if (p.couche === 'os' || p.couche === 'ligaments') { etat.regle = 5; etat.force = {}; etat.yeux[p.couche] = true; }
-    else if (p.couche === 'fascias') { etat.yeux.fascias = true; if (etat.regle !== 1) { etat.regle = 1; etat.force = {}; } }
-    else {
-      if (p.couche === 'capsules') { etat.capsules = true; etat.yeux.ligaments = true; }
-      if (SYSTEMES.indexOf(p.couche) >= 0) etat[p.couche] = true;
-      if (etat.regle === 0) { etat.regle = 5; etat.force = {}; }
-      if (p.couche === 'capsules' && etat.regle > 5) etat.regle = 5;
-    }
-    if (p.couche === 'encephale' || p.couche === 'sens') etat.yeux.os = false;
+    // rendre visible la couche de la structure trouvée
+    var c = etat.couches;
+    if (p.couche === 'muscles') { c.peau = false; if (plansMuscles(p) < (p.prof || 3)) c.muscles = p.prof || 3; }
+    else if (p.couche === 'peau') c.peau = true;
+    else if (p.couche === 'os') { c.os = true; c.peau = false; c.muscles = 0; }
+    else if (p.couche === 'ligaments' || p.couche === 'capsules') { c.ligaments = true; c.peau = false; c.muscles = 0; }
+    else if (p.couche === 'fascias') { c.fascias = true; c.peau = false; }
+    else { if (SYSTEMES.indexOf(p.couche) >= 0) etat[p.couche] = true; c.peau = false; }
+    if (p.couche === 'encephale' || p.couche === 'sens') c.os = false;
     etat.seule = null;
     if (etat.transp[p.id]) { delete etat.transp[p.id]; }
     if (etat.coupe && coupee(p)) { etat.coupe = null; appliquerCoupe(); }
@@ -1680,10 +1651,6 @@
   canvas.addEventListener(EV_MVT, function (e) { if (debut && estSouris(e)) suiteGeste(e.clientX, e.clientY, 5); });
   canvas.addEventListener(EV_HAUT, function (e) { if (!etat.dessin && estSouris(e)) finGeste(e.clientX, e.clientY, 5); });
   // règle des couches à la souris (ordinateur)
-  var regleSouris = false;
-  regleEl.addEventListener(EV_BAS, function (e) { if (!estSouris(e) || estOeil(e.target)) return; regleSouris = true; regleDebut(e.clientY); });
-  window.addEventListener(EV_MVT, function (e) { if (regleSouris) regleSuite(e.clientY); });
-  window.addEventListener(EV_HAUT, function () { if (regleSouris) { regleSouris = false; regleFin(false); } });
 
   function toucher(x, y) {
     if (document.querySelector('.panneau.ouvert')) { fermerPanneaux(); return; }
@@ -1782,14 +1749,14 @@
   // ---------- Quiz ----------
   function candidatsQuiz() {
     var w = window.innerWidth, h = window.innerHeight, v = new THREE.Vector3(), vus = {}, l = [];
-    var droite = w - el('couches').offsetWidth - 30;
+    var gaucheQ = largeurBarre() + 20, droite = w - 30;
     for (var i = 0; i < meshes.length; i++) {
       var m = meshes[i]; if (!m || !m.visible) continue;
       var p = m.userData.p;
       if (p.couche === 'peau' || p.couche === 'insertions' || etat.transp[p.id] || p.r < 2.5) continue;
       v.set(p.c[0], p.c[1], p.c[2]).project(camera);
       if (v.z > 1 || Math.abs(v.x) > 0.85 || v.y > 0.8 || v.y < -0.4) continue;
-      var x = (v.x + 1) / 2 * w; if (x < 30 || x > droite) continue;
+      var x = (v.x + 1) / 2 * w; if (x < gaucheQ || x > droite) continue;
       var cle = p.fr + '|' + p.cote; if (vus[cle]) continue; vus[cle] = true;
       l.push(p);
     }
@@ -2137,7 +2104,7 @@
   document.addEventListener('touchmove', function (e) {
     var t = e.target;
     while (t && t !== document.body) {
-      if (t.id === 'fiche-corps' || t.id === 'systemes' || (t.classList && t.classList.contains('panneau'))) return;
+      if (t.id === 'fiche-corps' || t.id === 'sys-liste' || (t.classList && t.classList.contains('panneau'))) return;
       t = t.parentNode;
     }
     e.preventDefault();

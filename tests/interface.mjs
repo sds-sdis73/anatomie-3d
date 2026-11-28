@@ -3,10 +3,12 @@
 import { attendre } from './commun.mjs';
 
 const clic = async (page, sel) => { await page.waitForSelector(sel, { visible: true, timeout: 5000 }); await page.click(sel); await attendre(350); };
-// Ancien « niveau » d'épluchage (4 = peau … 0 = squelette) → rang sur la règle des couches (0 = peau … 6 = os)
-const RANG = { 4: 0, 3: 2, 2: 3, 1: 4, 0: 5 };
-const COUCHES = ['peau', 'fascias', 'ms', 'mm', 'mp', 'ligaments', 'os'];
-const REGLAGES = { endoscope: 't-endoscope', fibres: 't-fibres', capsules: 't-capsules', 'peau-transp': 't-peau-transp' };
+// Barre « Systèmes +/− » à gauche : une ligne par système, boutons « − » et « + », icône (n'afficher que ce système).
+// États : etat.couches.{peau, fascias, muscles (0 à 3 plans), ligaments, os} ; les autres systèmes dans etat[nom].
+const COUCHES = ['peau', 'fascias', 'muscles', 'ligaments', 'os'];
+const ORGANES = ['respiratoire', 'digestif', 'urinaire', 'genital', 'endocrinien'];
+const REGLAGES = { endoscope: 't-endoscope', fibres: 't-fibres', 'peau-transp': 't-peau-transp' };
+const etatSys = (page, s) => page.evaluate(s => { const e = window.__anatomie.etat; return s in e.couches ? e.couches[s] : e[s]; }, s);
 const attendrePret = page => page.waitForFunction(() => window.__anatomie.pret && !window.__anatomie.surAccueil() && document.getElementById('chargement').classList.contains('cache'), { timeout: 60000 });
 
 export const ui = {
@@ -20,28 +22,42 @@ export const ui = {
   async entrer(page) { if (await this.surAccueil(page)) await this.region(page, 'corps'); },
   async accueil(page) { await this.region(page, 'corps'); await attendre(300); },
 
-  // ---- couches : 4 = peau, 3 = muscles superficiels, 2 = moyens, 1 = profonds, 0 = squelette
-  async niveau(page, n) { await clic(page, `#regle .rang[data-i="${RANG[n]}"] .nom`); },
-  async rangRegle(page, i) { return page.evaluate(i => { const r = document.querySelector(`#regle .rang[data-i="${i}"] .nom`).getBoundingClientRect(); return [r.left + 20, r.top + r.height / 2]; }, i); },
-  async oeil(page, couche) { await clic(page, `#regle .oeil[data-c="${couche}"]`); },
+  // ---- barre des systèmes
+  async barreOuverte(page) { return page.evaluate(() => document.body.classList.contains('sys-ouverte')); },
+  async ouvrirBarre(page) { await this.fermerPanneaux(page); if (!(await this.barreOuverte(page))) { await clic(page, '#b-systemes'); await attendre(300); } },
+  async fermerBarre(page) { if (await this.barreOuverte(page)) { await clic(page, '#b-systemes'); await attendre(300); } },
+  async plus(page, s) { await this.ouvrirBarre(page); await clic(page, `#sys-liste .sys[data-sys="${s}"] .plus`); },
+  async moins(page, s) { await this.ouvrirBarre(page); await clic(page, `#sys-liste .sys[data-sys="${s}"] .moins`); },
+  async icone(page, s) { await this.ouvrirBarre(page); await clic(page, `#sys-liste .sys[data-sys="${s}"] .sys-ico`); },
+  // Ancien « niveau » d'épluchage : 4 = peau, 3 = muscles superficiels, 2 = moyens, 1 = profonds, 0 = squelette
+  async niveau(page, n) {
+    if (n === 4) { while (!(await etatSys(page, 'peau'))) await this.plus(page, 'peau'); return; }
+    while (await etatSys(page, 'peau')) await this.moins(page, 'peau');
+    for (let k = 0; k < 4; k++) { const m = await etatSys(page, 'muscles'); if (m === n) break; await (m < n ? this.plus(page, 'muscles') : this.moins(page, 'muscles')); }
+  },
+  // montrer / cacher une couche ou un système (« ms » : les muscles superficiels seuls)
+  async oeil(page, couche) {
+    if (couche === 'ms') return (await etatSys(page, 'muscles')) === 3 ? this.moins(page, 'muscles') : this.plus(page, 'muscles');
+    return this.basculer(page, couche);
+  },
   couches: COUCHES,
   async ouvrirPanneau(page, nom) { // 'vues' | 'couches' | 'recherche' | 'infos' | 'reglages'
-    if (nom === 'couches') return; // la règle des couches est toujours affichée
+    if (nom === 'couches') return this.ouvrirBarre(page);
     const id = nom === 'infos' ? 'reglages' : nom;
     const ouvert = await page.evaluate(id => document.getElementById('p-' + id).classList.contains('ouvert'), id);
     if (!ouvert) await clic(page, `[data-panneau="p-${id}"]`);
   },
   async fermerPanneaux(page) { await page.evaluate(() => { const o = document.querySelector('.panneau.ouvert'); if (o) document.querySelector(`[data-panneau="${o.id}"]`).click(); }); await attendre(300); },
-  async basculer(page, systeme) { // ex. 'cardio', 'nerfs', 'ligaments', 'endoscope'
+  async basculer(page, systeme) { // ex. 'cardio', 'nerfs', 'ligaments', 'organes', 'endoscope'
     if (REGLAGES[systeme]) {
       await this.ouvrirPanneau(page, 'reglages');
       await page.evaluate(id => document.getElementById(id).click(), REGLAGES[systeme]);
       await attendre(300); await this.fermerPanneaux(page); return;
     }
-    if (COUCHES.indexOf(systeme) >= 0) return this.oeil(page, systeme);
-    await clic(page, `#systemes .oeil[data-s="${systeme}"]`);
+    const on = systeme === 'organes' ? await page.evaluate(o => o.some(x => window.__anatomie.etat[x]), ORGANES) : await etatSys(page, systeme);
+    await (on ? this.moins(page, systeme) : this.plus(page, systeme));
   },
-  async cote(page, c) { await clic(page, `#cote-epluche button[data-cote="${c}"]`); }, // 'D' | '' | 'G'
+  async cote(page, c) { await this.ouvrirBarre(page); await clic(page, `#cote-epluche button[data-cote="${c}"]`); }, // 'D' | '' | 'G'
   async chercher(page, texte) {
     await this.ouvrirPanneau(page, 'recherche');
     await page.click('#champ-recherche', { clickCount: 3 });

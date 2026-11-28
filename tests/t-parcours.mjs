@@ -191,42 +191,48 @@ export default async function (nav, url) {
   await ui.toutReafficher(page);
   r.ok(await page.evaluate(() => !window.__anatomie.etat.isole && !Object.keys(window.__anatomie.etat.masques).length), '« Tout voir » réaffiche tout');
 
-  // ---- règle des couches : un seul geste de glisser
+  // ---- barre « Systèmes +/− » (remplace la règle des couches de la 1.3) : « − » et « + » des muscles
   await ui.accueil(page);
   const depart = (await lire(page)).visibles;
-  const [xr, y2] = await ui.rangRegle(page, 2), [, y6] = await ui.rangRegle(page, 6), [, y0] = await ui.rangRegle(page, 0), [, y3] = await ui.rangRegle(page, 3);
-  await geste(page, [[[xr, y2], [xr, y6]]], { pas: 14, delai: 25 });
+  const segs = () => page.evaluate(() => document.querySelectorAll('#sys-liste .sys[data-sys="muscles"] .segments i.on').length);
+  const parPlans = [];
+  for (let k = 0; k < 3; k++) { await ui.moins(page, 'muscles'); parPlans.push([(await lire(page)).visibles.muscles || 0, await segs()]); }
   const bas = (await lire(page)).visibles;
-  r.ok(!bas.muscles && bas.os > 100, 'glisser le doigt vers le bas de la règle enlève les couches jusqu’à l’os', JSON.stringify(bas));
-  await geste(page, [[[xr, y6], [xr, y0]]], { pas: 14, delai: 25 });
-  const hautR = (await lire(page)).visibles;
-  r.ok(hautR.peau === 1 && !hautR.muscles, 'glisser vers le haut les remet jusqu’à la peau', JSON.stringify(hautR));
-  await geste(page, [[[xr, y0], [xr, y3]]], { pas: 10, delai: 25 });
-  const milieu = (await lire(page)).visibles;
-  r.ok(await page.evaluate(() => window.__anatomie.etat.regle) === 3 && milieu.muscles > 0 && milieu.muscles < depart.muscles,
-    'arrêter le doigt sur « Muscles moyens » garde les plans moyen et profond', JSON.stringify(milieu));
+  r.ok(parPlans[0][0] < depart.muscles && parPlans[1][0] < parPlans[0][0] && parPlans[1][0] > 0 && !bas.muscles && bas.os > 100,
+    '« − » des muscles retire les plans un à un, du superficiel au profond, jusqu’à l’os', parPlans.map(x => x[0]).join(' > '));
+  r.ok(parPlans.map(x => x[1]).join(',') === '2,1,0', 'la barre segmentée des muscles éteint un segment par plan retiré', parPlans.map(x => x[1]).join(','));
+  r.ok(await page.evaluate(() => document.querySelector('#sys-liste .sys[data-sys="muscles"] .moins').disabled), '« − » est grisé quand il n’y a plus de muscle à retirer');
+  await ui.plus(page, 'muscles');
+  const profonds = (await lire(page)).visibles.muscles || 0;
+  r.ok(profonds > 0 && profonds === parPlans[1][0], '« + » remet d’abord les muscles profonds (et eux seuls)', profonds + ' muscles, plan profond seul : ' + parPlans[1][0]);
+  await ui.plus(page, 'muscles'); await ui.plus(page, 'muscles');
+  r.ok(((await lire(page)).visibles.muscles || 0) === depart.muscles && await page.evaluate(() => document.querySelector('#sys-liste .sys[data-sys="muscles"] .plus').disabled),
+    '« + » remet les plans jusqu’à la surface, puis se grise');
+  await ui.plus(page, 'peau');
+  const peauV = (await lire(page)).visibles;
+  r.ok(peauV.peau === 1 && !peauV.muscles, '« + » de la peau l’affiche (elle couvre le reste)', JSON.stringify(peauV));
+  await ui.moins(page, 'peau');
 
-  // ---- œil d'une couche
+  // ---- « + » et « − » d'un système à un segment
   await ui.accueil(page);
-  await ui.oeil(page, 'ligaments');
+  await ui.plus(page, 'ligaments');
   const lig = (await lire(page)).visibles.ligaments || 0;
-  await ui.oeil(page, 'ligaments');
+  await ui.moins(page, 'ligaments');
   const lig2 = (await lire(page)).visibles.ligaments || 0;
-  r.ok(lig > 50 && !lig2, 'l’œil des ligaments les montre puis les cache', lig + ' puis ' + lig2);
+  r.ok(lig > 50 && !lig2, '« + » puis « − » des ligaments les montrent puis les cachent', lig + ' puis ' + lig2);
   await ui.oeil(page, 'ms');
   const sansSup = (await lire(page)).visibles;
-  r.ok(sansSup.muscles > 0 && sansSup.muscles < depart.muscles, 'l’œil des muscles superficiels les cache seuls', JSON.stringify(sansSup));
+  r.ok(sansSup.muscles > 0 && sansSup.muscles < depart.muscles, 'un « − » des muscles cache seulement les superficiels', JSON.stringify(sansSup));
   await ui.oeil(page, 'ms');
 
-  // ---- appui long sur une couche : n'afficher qu'elle, puis tout rétablir
+  // ---- toucher l'icône d'un système : n'afficher que lui, puis tout rétablir
   await ui.accueil(page);
-  const [xo, yo] = await ui.rangRegle(page, 6);
-  await appuiLong(page, xo, yo);
+  await ui.icone(page, 'os');
   const seule = (await lire(page)).visibles;
-  r.ok(seule.os > 100 && Object.keys(seule).length === 1, 'appui long sur « Os » : seuls les os restent', JSON.stringify(seule));
-  await appuiLong(page, xo, yo);
+  r.ok(seule.os > 100 && Object.keys(seule).length === 1, 'toucher l’icône « Squelette » : seuls les os restent', JSON.stringify(seule));
+  await ui.icone(page, 'os');
   const retab = (await lire(page)).visibles;
-  r.ok(retab.muscles === depart.muscles && retab.os === depart.os, 'un second appui long rétablit toutes les couches', JSON.stringify(retab));
+  r.ok(retab.muscles === depart.muscles && retab.os === depart.os, 'un second toucher de l’icône rétablit tous les systèmes', JSON.stringify(retab));
 
   // ---- côté épluché
   await ui.niveau(page, 0);

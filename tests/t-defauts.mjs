@@ -119,15 +119,14 @@ export default async function (nav, url) {
     r.ok(noms2.indexOf('Genou') >= 0 && noms2.length === 14, 'corps entier : toutes les vues de régions reviennent', noms2.length + ' vues');
   });
 
-  // ---------- 5. Mode « seule couche » annulé par la règle et la recherche ----------
+  // ---------- 5. Mode « n'afficher que ce système » quitté par « + » / « − » et par la recherche ----------
   await section(r, '5', async () => {
     await ui.region(page, 'corps');
-    const [xo, yo] = await ui.rangRegle(page, 6);
-    await appuiLong(page, xo, yo);
+    await ui.icone(page, 'os');
     await ui.niveau(page, 3);
     const v = await visibles(page);
-    r.ok(v.muscles > 100 && !(await page.evaluate(() => window.__anatomie.etat.seule)), 'toucher la règle après « seule couche » rétablit les couches', JSON.stringify(v));
-    await appuiLong(page, xo, yo);
+    r.ok(v.muscles > 100 && !(await page.evaluate(() => window.__anatomie.etat.seule)), '« + » des muscles après « seulement le squelette » remet les muscles et quitte ce mode', JSON.stringify(v));
+    await ui.icone(page, 'os');
     await ui.chercher(page, 'psoas'); await ui.premierResultat(page);
     const v2 = await visibles(page);
     r.ok(v2.muscles > 50 && (v2.os || 0) > 50 && !(await page.evaluate(() => window.__anatomie.etat.seule)), 'une recherche après « seule couche » rétablit les autres couches', JSON.stringify(v2));
@@ -191,15 +190,16 @@ export default async function (nav, url) {
   // ---------- 13. Système absent du jeu ----------
   await section(r, '13', async () => {
     await ui.region(page, 'tronc');
-    await page.evaluate(() => document.querySelector('#systemes .oeil[data-s="encephale"]').click()); await attendre(300);
-    const e = await page.evaluate(() => ({ on: window.__anatomie.etat.encephale, oeil: document.querySelector('#systemes .oeil[data-s="encephale"]').classList.contains('on'), b: document.getElementById('bulle').textContent }));
-    r.ok(!e.on && !e.oeil && /Non disponible dans cette région/.test(e.b), 'tronc : l’encéphale absent est signalé et son œil reste éteint', JSON.stringify(e));
+    await ui.ouvrirBarre(page);
+    await page.evaluate(() => { const b = document.querySelector('#sys-liste .sys[data-sys="encephale"] .plus'); if (b) b.click(); }); await attendre(300);
+    const e = await page.evaluate(() => { const l = document.querySelector('#sys-liste .sys[data-sys="encephale"]'); return { on: window.__anatomie.etat.encephale, grise: !!l && l.classList.contains('absent') && l.querySelector('.plus').disabled && l.querySelector('.moins').disabled }; });
+    r.ok(!e.on && e.grise, 'tronc : l’encéphale absent est grisé et ne s’allume pas', JSON.stringify(e));
   });
 
   // ---------- 14. Pas de zoom de la page au double toucher ----------
   await section(r, '14', async () => {
-    const ta = await page.evaluate(() => [getComputedStyle(document.getElementById('o-toutvoir')).touchAction, getComputedStyle(document.querySelector('#regle .rang')).touchAction]);
-    r.ok(ta[0] === 'manipulation' && ta[1] === 'manipulation', 'boutons et rangs de la règle : touch-action manipulation (seule valeur comprise par iOS 12)', ta.join(', '));
+    const ta = await page.evaluate(() => [getComputedStyle(document.getElementById('o-toutvoir')).touchAction, getComputedStyle(document.querySelector('#sys-liste .plus')).touchAction]);
+    r.ok(ta[0] === 'manipulation' && ta[1] === 'manipulation', 'boutons, dont ceux de la barre des systèmes : touch-action manipulation (seule valeur comprise par iOS 12)', ta.join(', '));
     const b = await page.evaluate(() => { const r2 = document.getElementById('o-toutvoir').getBoundingClientRect(); return [r2.left + r2.width / 2, r2.top + r2.height / 2]; });
     for (let k = 0; k < 2; k++) { await cdpTouch(page, 'touchStart', [{ x: b[0], y: b[1], id: 0 }]); await attendre(40); await cdpTouch(page, 'touchEnd', []); await attendre(80); }
     await attendre(500);
@@ -243,13 +243,15 @@ export default async function (nav, url) {
       await ui.region(page, reg);
       const res = await page.evaluate(() => {
         const a = window.__anatomie, b = a.boiteRegion ? a.boiteRegion() : null; if (!b) return { err: 'pas de boîte' };
-        const haut = document.getElementById('barre-haut').getBoundingClientRect().bottom, bas = document.getElementById('barre-outils').getBoundingClientRect().top, droite = document.getElementById('couches').getBoundingClientRect().left;
+        // zone libre : sous la barre du haut, au-dessus de la barre d'outils, entre la barre des systèmes et le bord droit
+        const haut = document.getElementById('barre-haut').getBoundingClientRect().bottom, bas = document.getElementById('barre-outils').getBoundingClientRect().top;
+        const gauche = document.getElementById('barre-sys').getBoundingClientRect().right, droite = innerWidth;
         let mx = [1e9, 1e9], Mx = [-1e9, -1e9];
         for (const x of [b[0][0], b[1][0]]) for (const y of [b[0][1], b[1][1]]) for (const z of [b[0][2], b[1][2]]) {
           const v = new THREE.Vector3(x, y, z).project(a.camera); const px = (v.x + 1) / 2 * innerWidth, py = (1 - v.y) / 2 * innerHeight;
           mx = [Math.min(mx[0], px), Math.min(mx[1], py)]; Mx = [Math.max(Mx[0], px), Math.max(Mx[1], py)];
         }
-        return { ok: mx[0] >= -2 && Mx[0] <= droite + 2 && mx[1] >= haut - 2 && Mx[1] <= bas + 2, coins: [mx, Mx].map(p => p.map(Math.round)), zone: [0, Math.round(haut), Math.round(droite), Math.round(bas)] };
+        return { ok: mx[0] >= gauche - 2 && Mx[0] <= droite + 2 && mx[1] >= haut - 2 && Mx[1] <= bas + 2, coins: [mx, Mx].map(p => p.map(Math.round)), zone: [Math.round(gauche), Math.round(haut), Math.round(droite), Math.round(bas)] };
       });
       r.ok(res.ok, reg + ' : la boîte de la région tient dans la zone libre', JSON.stringify(res));
     }
@@ -265,14 +267,14 @@ export default async function (nav, url) {
   await section(r, 'N1', async () => {
     await ui.region(page, 'corps');
     await appuiLong(page, cx, cy);
-    await toucher(page, 150, 620); // toucher le fond ferme le menu
+    await toucher(page, 990, 620); // toucher le fond ferme le menu
     await attendre(300);
     const e = await page.evaluate(() => {
-      const r2 = document.getElementById('etiquette').getBoundingClientRect(), c = document.getElementById('couches').getBoundingClientRect();
-      return { l: Math.round(r2.left), t: Math.round(r2.top), w: Math.round(r2.width), h: Math.round(r2.height), couches: Math.round(c.left), menu: !document.getElementById('menu-appui').classList.contains('cache') };
+      const r2 = document.getElementById('etiquette').getBoundingClientRect(), c = document.getElementById('barre-sys').getBoundingClientRect();
+      return { l: Math.round(r2.left), t: Math.round(r2.top), w: Math.round(r2.width), h: Math.round(r2.height), barre: Math.round(c.right), menu: !document.getElementById('menu-appui').classList.contains('cache') };
     });
     const surPoint = cx >= e.l && cx <= e.l + e.w && cy >= e.t && cy <= e.t + e.h;
-    r.ok(!e.menu && e.w > 0 && e.l + e.w <= e.couches && !surPoint, 'après un appui long, l’étiquette est bien placée (ni sur la règle ni sur le point visé)', JSON.stringify(e));
+    r.ok(!e.menu && e.w > 0 && e.l >= e.barre && e.l + e.w <= 1024 && !surPoint, 'après un appui long, l’étiquette est bien placée (ni sur la barre des systèmes ni sur le point visé)', JSON.stringify(e));
     await ui.action(page, 'fermer');
   });
 
@@ -313,13 +315,16 @@ export default async function (nav, url) {
     await ui.coupe(page, null);
   });
 
-  // ---------- N5. Œil « Organes » quand seuls certains organes existent ----------
+  // ---------- N5. Organes : un segment par organe présent dans le jeu ----------
   await section(r, 'N5', async () => {
     await ui.region(page, 'tete-cou');
-    await page.evaluate(() => document.querySelector('#systemes .oeil[data-s="organes"]').click()); await attendre(800);
-    const c = await page.evaluate(() => document.querySelector('#systemes .oeil[data-s="organes"]').className);
-    r.ok(/\bon\b/.test(c) && !/partiel/.test(c), 'tête et cou : l’œil « Organes » s’allume entièrement quand tous les organes présents sont affichés', c);
-    await page.evaluate(() => document.querySelector('#systemes .oeil[data-s="organes"]').click()); await attendre(300);
+    await ui.ouvrirBarre(page);
+    const n = await page.evaluate(() => document.querySelectorAll('#sys-liste .sys[data-sys="organes"] .segments i').length);
+    for (let k = 0; k < 3; k++) await ui.plus(page, 'organes');
+    await attendre(800);
+    const e = await page.evaluate(() => { const l = document.querySelector('#sys-liste .sys[data-sys="organes"]'); return { allumes: l.querySelectorAll('.segments i.on').length, plusGrise: l.querySelector('.plus').disabled }; });
+    r.ok(n === 3 && e.allumes === 3 && e.plusGrise, 'tête et cou : « Organes » a un segment par organe présent (3), tous allumés après trois « + »', JSON.stringify({ n, e }));
+    for (let k = 0; k < 3; k++) await ui.moins(page, 'organes');
   });
 
   // ---------- N6. Menu de l'appui long en mode « Plusieurs » ----------
@@ -331,83 +336,79 @@ export default async function (nav, url) {
     await appuiLong(page, deux[1][0], deux[1][1]);
     const m = await page.evaluate(() => ({ nom: document.getElementById('menu-nom').textContent, fiche: document.querySelector('#menu-appui [data-m="fiche"]').disabled }));
     r.ok(/^2 structures/.test(m.nom) && m.fiche, '« Plusieurs » : le menu de l’appui long annonce les deux structures et désactive la fiche', JSON.stringify(m));
-    await toucher(page, 150, 620);
+    await toucher(page, 990, 620);
     await ui.multi(page);
     await ui.action(page, 'fermer').catch(() => {});
   });
 
   // ---------- 14 (suite). touch-action sur l'étiquette, le bandeau d'état et les panneaux ----------
   await section(r, '14b', async () => {
-    const ta = await page.evaluate(() => ['etiquette', 'etat', 'p-vues', 'fiche', 'barre-quiz', 'p-coupe', 'couches', 'accueil'].map(id => id + ':' + getComputedStyle(document.getElementById(id)).touchAction));
-    r.ok(ta.every(t => /:manipulation$/.test(t)), 'étiquette, bandeau, panneaux, fiche, quiz, coupe, couches, accueil : touch-action manipulation', ta.filter(t => !/:manipulation$/.test(t)).join(', '));
+    const ta = await page.evaluate(() => ['etiquette', 'etat', 'p-vues', 'fiche', 'barre-quiz', 'p-coupe', 'barre-sys', 'accueil'].map(id => id + ':' + getComputedStyle(document.getElementById(id)).touchAction));
+    r.ok(ta.every(t => /:manipulation$/.test(t)), 'étiquette, bandeau, panneaux, fiche, quiz, coupe, barre des systèmes, accueil : touch-action manipulation', ta.filter(t => !/:manipulation$/.test(t)).join(', '));
   });
 
   r.ok(!erreurs.length, 'défauts d’interface : aucune erreur dans la console', erreurs.slice(0, 4).join(' | '));
   await page.close();
 
   // =================== Retours sur l'iPad après la 1.3.0 ===================
-  // ---------- R2. Cibles du panneau des couches assez grandes et espacées pour le doigt ----------
+  // ---------- R2. Barre des systèmes : cibles assez grandes et espacées pour le doigt ----------
   await section(r, 'R2', async () => {
     const { page: pg } = await ouvrirAppli(nav, url);
+    await ui.ouvrirBarre(pg);
     const mesures = await pg.evaluate(() => {
-      const lignes = [...document.querySelectorAll('#couches .rang, #couches .rang-sys')].filter(e => e.offsetParent);
-      const boutons = [...document.querySelectorAll('#couches button')].filter(e => e.offsetParent);
-      const trop = [...lignes, ...boutons].map(e => ({ e, r: e.getBoundingClientRect() })).filter(x => x.r.width < 44 || x.r.height < 44)
-        .map(x => (x.e.id || x.e.className || x.e.textContent).toString().slice(0, 30) + ' ' + Math.round(x.r.width) + '×' + Math.round(x.r.height));
-      // écarts entre lignes voisines d'une même liste, et entre les boutons du côté
-      const ecarts = [];
-      for (const liste of [document.querySelectorAll('#regle .rang'), document.querySelectorAll('#systemes > .rang-sys, #organes:not(.cache) > .rang-sys')]) {
-        const r2 = [...liste].filter(e => e.offsetParent).map(e => e.getBoundingClientRect()).sort((a, b) => a.top - b.top);
-        for (let i = 1; i < r2.length; i++) ecarts.push(Math.round(r2[i].top - r2[i - 1].bottom));
+      const els = [...document.querySelectorAll('#barre-sys button')].filter(e => e.offsetParent);
+      const rects = els.map(e => ({ e, r: e.getBoundingClientRect() }));
+      const nom = x => (x.e.id || x.e.className + '@' + (x.e.closest('.sys') ? x.e.closest('.sys').getAttribute('data-sys') : '') || x.e.textContent).toString().slice(0, 40);
+      const trop = rects.filter(x => x.r.width < 44 || x.r.height < 44).map(x => nom(x) + ' ' + Math.round(x.r.width) + '×' + Math.round(x.r.height));
+      // écart entre deux cibles : la plus grande des distances horizontale et verticale entre leurs bords
+      let min = 1e9, pire = '';
+      for (let i = 0; i < rects.length; i++) for (let j = i + 1; j < rects.length; j++) {
+        const a = rects[i].r, b = rects[j].r;
+        const ecart = Math.max(Math.max(a.left - b.right, b.left - a.right), Math.max(a.top - b.bottom, b.top - a.bottom));
+        if (ecart < min) { min = ecart; pire = nom(rects[i]) + ' / ' + nom(rects[j]); }
       }
-      const cote = [...document.querySelectorAll('#cote-epluche button')].map(e => e.getBoundingClientRect());
-      for (let i = 1; i < cote.length; i++) ecarts.push(Math.round(cote[i].left - cote[i - 1].right));
-      const rond = getComputedStyle(document.querySelector('#regle .oeil'), '::before');
-      return { trop, ecartMin: Math.min.apply(null, ecarts), rond: [parseFloat(rond.width), parseFloat(rond.height)] };
+      return { n: els.length, trop, min: Math.round(min), pire };
     });
-    r.ok(!mesures.trop.length, 'panneau des couches : chaque ligne et chaque bouton offre une cible d’au moins 44 × 44 px', mesures.trop.slice(0, 6).join(' | '));
-    r.ok(mesures.ecartMin >= 8, 'panneau des couches : au moins 8 px entre deux cibles voisines', 'écart minimal ' + mesures.ecartMin + ' px');
-    r.ok(mesures.rond[0] >= 28 && mesures.rond[1] >= 28, 'l’œil d’une couche mesure au moins 28 px', mesures.rond.join(' × '));
-    // toucher le bord d'une ligne, pas le rond
-    const bord = async sel => pg.evaluate(s => { const e = document.querySelector(s); e.scrollIntoView(); const r2 = e.getBoundingClientRect(); return [r2.left + 6, r2.top + r2.height / 2]; }, sel);
-    const [xm, ym] = await bord('#regle .rang[data-i="4"]');
-    await toucher(pg, xm, ym);
-    r.ok(await pg.evaluate(() => window.__anatomie.etat.regle) === 4, 'toucher le bord de la ligne « Muscles profonds » y place la règle');
-    const [xn, yn] = await bord('#systemes .rang-sys:first-child');
-    await toucher(pg, xn, yn);
-    r.ok(await pg.evaluate(() => window.__anatomie.etat.nerfs) === true, 'toucher le bord de la ligne « Nerfs » (pas le rond) affiche les nerfs');
+    r.ok(mesures.n >= 30 && !mesures.trop.length, 'barre des systèmes : chacune des ' + mesures.n + ' cibles touchables mesure au moins 44 × 44 px', mesures.trop.slice(0, 6).join(' | '));
+    r.ok(mesures.min >= 8, 'barre des systèmes : au moins 8 px entre deux cibles voisines', 'écart minimal ' + mesures.min + ' px (' + mesures.pire + ')');
+    // toucher le bord d'un bouton « + » (pas son centre) agit bien sur le bon système
+    const bord = await pg.evaluate(() => { const e = document.querySelector('#sys-liste .sys[data-sys="nerfs"] .plus'); e.scrollIntoView(); const r2 = e.getBoundingClientRect(); return [r2.left + 4, r2.top + 4]; });
+    await toucher(pg, bord[0], bord[1]);
+    r.ok(await pg.evaluate(() => window.__anatomie.etat.nerfs) === true, 'toucher le bord du « + » des nerfs affiche les nerfs');
     await pg.close();
   });
 
-  // ---------- R1. Replier le panneau des couches ----------
+  // ---------- R1. Onglet « Systèmes +/− » : ouvrir, fermer, mémoriser, recadrer ----------
   await section(r, 'R1', async () => {
     const { page: pg } = await ouvrirAppli(nav, url);
     const zone = () => pg.evaluate(() => window.__anatomie.zoneLibre ? window.__anatomie.zoneLibre() : null);
     await ui.region(pg, 'membre-superieur');
+    await ui.fermerBarre(pg);
     const z0 = await zone();
-    const b = await pg.evaluate(() => { const e = document.getElementById('b-couches'); if (!e) return null; const r2 = e.getBoundingClientRect(); return [Math.round(r2.width), Math.round(r2.height)]; });
-    r.ok(b && b[0] >= 44 && b[1] >= 44, 'un bouton d’au moins 44 × 44 px replie le panneau des couches', JSON.stringify(b));
-    if (!b) return;
-    await pg.click('#b-couches'); await attendre(1000);
+    const onglet = await pg.evaluate(() => { const e = document.getElementById('b-systemes'); if (!e) return null; const r2 = e.getBoundingClientRect(); return { l: Math.round(r2.left), w: Math.round(r2.width), h: Math.round(r2.height), texte: e.textContent }; });
+    r.ok(onglet && onglet.l === 0 && onglet.w >= 44 && onglet.h >= 44 && /Systèmes/.test(onglet.texte), 'fermée : un onglet « Systèmes +/− » collé au bord gauche, d’au moins 44 px', JSON.stringify(onglet));
+    if (!onglet) return;
+    r.ok(z0 && z0.g < 80, 'fermée : la zone libre commence juste après l’onglet', JSON.stringify(z0));
+    await pg.click('#b-systemes'); await attendre(1000);
     const z1 = await zone();
-    const replie = await pg.evaluate(() => !document.getElementById('couches').offsetWidth);
-    r.ok(replie && z0 && z1 && z1.d > z0.d + 150, 'replié : le panneau disparaît et la zone libre s’élargit', JSON.stringify([z0, z1]));
+    const ouverte = await pg.evaluate(() => { const p = document.getElementById('sys-panneau'); return p && p.offsetWidth > 200 ? p.offsetWidth : 0; });
+    r.ok(ouverte && z1.g > z0.g + 200, 'ouverte : le panneau des systèmes occupe la gauche et la zone libre se réduit d’autant', JSON.stringify({ ouverte, z0, z1 }));
     const coins = await pg.evaluate(() => {
       const a = window.__anatomie, bt = a.boiteRegion(), z = a.zoneLibre(); let g = 1e9, d = -1e9, h = 1e9, bas = -1e9;
       for (const x of [bt[0][0], bt[1][0]]) for (const y of [bt[0][1], bt[1][1]]) for (const zz of [bt[0][2], bt[1][2]]) {
         const v = new THREE.Vector3(x, y, zz).project(a.camera), px = (v.x + 1) / 2 * innerWidth, py = (1 - v.y) / 2 * innerHeight;
         g = Math.min(g, px); d = Math.max(d, px); h = Math.min(h, py); bas = Math.max(bas, py);
       }
-      return { ok: g >= z.g - 2 && d <= z.d + 2 && h >= z.h - 2 && bas <= z.b + 2, centre: Math.round((g + d) / 2), rect: [g, d, h, bas].map(Math.round), z };
+      return { ok: g >= z.g - 2 && d <= z.d + 2 && h >= z.h - 2 && bas <= z.b + 2, rect: [g, d, h, bas].map(Math.round), z };
     });
-    r.ok(coins.ok && Math.abs(coins.centre - (z1.g + z1.d) / 2) < 30, 'replié : la région est recadrée dans la zone élargie', JSON.stringify(coins));
+    r.ok(coins.ok, 'ouverte : la région est recadrée dans la zone libre restante', JSON.stringify(coins));
     await pg.reload({ waitUntil: 'load' });
     await pg.waitForFunction(() => window.__anatomie && window.__anatomie.pret, { timeout: 60000 });
     await ui.entrer(pg);
-    r.ok(await pg.evaluate(() => !document.getElementById('couches').offsetWidth), 'le panneau reste replié après rechargement');
-    await pg.click('#b-couches'); await attendre(800);
+    r.ok(await ui.barreOuverte(pg), 'la barre reste ouverte après rechargement (état mémorisé)');
+    await pg.click('#b-systemes'); await attendre(800);
     const z2 = await zone();
-    r.ok(await pg.evaluate(() => document.getElementById('couches').offsetWidth > 100) && z2.d === z0.d, 'déplié : le panneau revient avec la zone libre d’origine', JSON.stringify(z2));
+    r.ok(!(await ui.barreOuverte(pg)) && z2.g === z0.g, 'refermée : retour à l’onglet seul et à la zone libre d’origine', JSON.stringify(z2));
     await pg.close();
   });
 

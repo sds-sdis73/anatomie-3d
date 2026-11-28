@@ -10,7 +10,7 @@
 <link rel="apple-touch-icon" href="icone-180.png">
 <link rel="icon" href="icone-180.png">
 <title>Anatomie 3D</title>
-<link rel="stylesheet" href="style.css?v=5">
+<link rel="stylesheet" href="style.css?v=6">
 </head>
 <body class="sur-accueil">
 <canvas id="scene"></canvas>
@@ -24,7 +24,6 @@
   <button id="b-accueil" class="retour">‹ Accueil</button>
   <div id="titre"><span id="titre-region">Corps entier</span> <small id="titre-sous">· appareil locomoteur</small></div>
   <div class="icos">
-    <button class="ico actif" id="b-couches" title="Masquer le panneau des couches" aria-label="Masquer le panneau des couches" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M12 3.5 L21 8 L12 12.5 L3 8 Z"/><path d="M3 12 L12 16.5 L21 12"/><path d="M3 16 L12 20.5 L21 16"/></svg></button>
     <button class="ico" data-panneau="p-recherche" title="Rechercher" aria-label="Rechercher"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 L21 21"/></svg></button>
     <button class="ico" data-panneau="p-vues" title="Vues enregistrées" aria-label="Vues enregistrées"><svg viewBox="0 0 24 24"><path d="M12 3.2 L14.6 8.9 L20.8 9.5 L16.1 13.6 L17.5 19.8 L12 16.6 L6.5 19.8 L7.9 13.6 L3.2 9.5 L9.4 8.9 Z"/></svg></button>
     <button class="ico" data-panneau="p-reglages" title="Réglages" aria-label="Réglages"><svg viewBox="0 0 24 24"><path d="M4 7 H20 M4 17 H20"/><circle cx="9" cy="7" r="2.4" class="plein"/><circle cx="15" cy="17" r="2.4" class="plein"/></svg></button>
@@ -32,37 +31,16 @@
 </header>
 
 <!-- Règle des couches et systèmes -->
-<aside id="couches" class="verre">
-  <h4>Couches</h4>
-  <div id="regle">
-    <div class="piste"><div id="regle-plein"></div><div id="regle-curseur"></div></div>
-    <div class="rangs">
-      <div class="rang" data-i="0"><span class="nom">Peau</span><button class="oeil" data-c="peau" aria-label="Montrer ou cacher la peau"></button></div>
-      <div class="rang" data-i="1"><span class="nom">Fascias</span><button class="oeil" data-c="fascias" aria-label="Montrer ou cacher les fascias"></button></div>
-      <div class="rang" data-i="2"><span class="nom">Muscles superficiels</span><button class="oeil" data-c="ms" aria-label="Montrer ou cacher les muscles superficiels"></button></div>
-      <div class="rang" data-i="3"><span class="nom">Muscles moyens</span><button class="oeil" data-c="mm" aria-label="Montrer ou cacher les muscles moyens"></button></div>
-      <div class="rang" data-i="4"><span class="nom">Muscles profonds</span><button class="oeil" data-c="mp" aria-label="Montrer ou cacher les muscles profonds"></button></div>
-      <div class="rang" data-i="5"><span class="nom">Ligaments</span><button class="oeil" data-c="ligaments" aria-label="Montrer ou cacher les ligaments"></button></div>
-      <div class="rang" data-i="6"><span class="nom">Os</span><button class="oeil" data-c="os" aria-label="Montrer ou cacher les os"></button></div>
-    </div>
+<!-- Barre « Systèmes +/− » à gauche : onglet seul quand elle est fermée, lignes « − » / icône / « + » quand elle est ouverte -->
+<aside id="barre-sys">
+  <div id="sys-panneau" class="verre">
+    <div class="cote" id="cote-epluche"><button data-cote="D">Droit</button><button data-cote="" class="actif">Les deux</button><button data-cote="G">Gauche</button></div>
+    <div id="sys-liste"></div>
   </div>
-  <div class="sep"></div>
-  <div id="systemes">
-    <div class="rang-sys"><span class="nom">Nerfs</span><button class="oeil" data-s="nerfs" aria-label="Nerfs"></button></div>
-    <div class="rang-sys"><span class="nom">Cœur et vaisseaux</span><button class="oeil" data-s="cardio" aria-label="Cœur et vaisseaux"></button></div>
-    <div class="rang-sys"><button class="nom deplier" id="b-organes">Organes <span id="organes-fleche">›</span></button><button class="oeil" data-s="organes" aria-label="Organes"></button></div>
-    <div id="organes" class="cache">
-      <div class="rang-sys sous"><span class="nom">Respiratoire</span><button class="oeil" data-s="respiratoire" aria-label="Appareil respiratoire"></button></div>
-      <div class="rang-sys sous"><span class="nom">Digestif</span><button class="oeil" data-s="digestif" aria-label="Appareil digestif"></button></div>
-      <div class="rang-sys sous"><span class="nom">Urinaire</span><button class="oeil" data-s="urinaire" aria-label="Appareil urinaire"></button></div>
-      <div class="rang-sys sous"><span class="nom">Génital (masculin)</span><button class="oeil" data-s="genital" aria-label="Appareil génital"></button></div>
-      <div class="rang-sys sous"><span class="nom">Glandes endocrines</span><button class="oeil" data-s="endocrinien" aria-label="Glandes endocrines"></button></div>
-    </div>
-    <div class="rang-sys"><span class="nom">Lymphatique</span><button class="oeil" data-s="lymphatique" aria-label="Système lymphatique"></button></div>
-    <div class="rang-sys"><span class="nom">Encéphale</span><button class="oeil" data-s="encephale" aria-label="Encéphale"></button></div>
-    <div class="rang-sys"><span class="nom">Œil et oreille</span><button class="oeil" data-s="sens" aria-label="Œil et oreille"></button></div>
-  </div>
-  <div class="cote" id="cote-epluche"><button data-cote="D">Droit</button><button data-cote="" class="actif">Les deux</button><button data-cote="G">Gauche</button></div>
+  <button id="b-systemes" class="verre" aria-label="Systèmes : ajouter ou retirer" aria-expanded="false">
+    <span class="onglet-texte">Systèmes +/−</span>
+    <svg viewBox="0 0 24 24"><circle cx="9" cy="5" r="2.4" class="plein"/><path d="M5 10 H13 L12 16 H10.5 L10 22 H8 L7.5 16 H6 Z" class="plein"/><path d="M17 6 H22 M19.5 3.5 V8.5 M17 14 H22"/></svg>
+  </button>
 </aside>
 
 <!-- Barre d'outils -->
@@ -139,7 +117,6 @@
   <label class="bascule" style="margin-top:8px"><input type="checkbox" id="t-endoscope"><span></span>Lumière d’endoscope</label>
   <label class="bascule"><input type="checkbox" id="t-fibres"><span></span>Fibres musculaires détaillées</label>
   <label class="bascule"><input type="checkbox" id="t-peau-transp"><span></span>Peau transparente</label>
-  <label class="bascule"><input type="checkbox" id="t-capsules"><span></span>Capsules articulaires</label>
   <button class="large" id="b-quiz">Lancer le quiz</button>
   <h3>Légende</h3>
   <div class="legende">
@@ -155,7 +132,7 @@
     <li>Deux doigts : glisser pour déplacer, pincer pour zoomer vers les doigts</li>
     <li>Toucher : nommer une structure ; toucher deux fois : centrer et rapprocher</li>
     <li>Appui long sur une structure : masquer, isoler, rendre transparent, voir la fiche</li>
-    <li>Règle des couches : glisser le doigt pour enlever ou remettre les couches ; l’œil montre ou cache une couche ; appui long : n’afficher qu’elle (un second appui long rétablit tout)</li>
+    <li>Barre « Systèmes +/− » (à gauche) : « + » ajoute une couche ou un système, « − » en retire ; pour les muscles, « − » enlève les plans un à un, du superficiel au profond ; toucher l’icône : n’afficher que ce système (un second toucher rétablit tout)</li>
   </ul>
   <h3>À propos</h3>
   <p>Atlas d'anatomie 3D pour expliquer au patient. Fonctionne sans connexion une fois chargé (les systèmes viscéraux, vasculaire et nerveux central sont téléchargés la première fois qu’on les affiche).</p>
@@ -245,6 +222,6 @@
 
 <script src="vendor/three.min.js"></script>
 <script src="vendor/OrbitControls.js"></script>
-<script src="app.js?v=7"></script>
+<script src="app.js?v=8"></script>
 </body>
 </html>
