@@ -1,5 +1,5 @@
 // Prototype de rendu réaliste : ombres de contact (occlusion ambiante) par sommet + axe des fibres musculaires.
-// Lit un dossier de données (manifeste + paquets) et y écrit : ao-os.bin, ao-muscles.bin, fibres-s.bin.
+// Lit un dossier de données (manifeste + paquets) et y écrit : ao-os.bin, ao-muscles.bin, fibres-s.bin, courbure.bin.
 // Usage : node ao.mjs [dossier…] | node ao.mjs --regions   (par défaut : ../docs/donnees/, le corps entier)
 // À lancer APRÈS construire.mjs (les fichiers suivent l'ordre des pièces du manifeste).
 import fs from 'fs';
@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { MeshBVH } from 'three-mesh-bvh';
 
 import { norm, cles } from './fibres-cles.mjs';
+import { ecrireCourbure } from './courbure.mjs';
 
 // Dossiers à traiter : ceux donnés en argument, « --regions » pour les quatre régions, sinon le corps entier.
 const REGIONS = ['tete-cou', 'tronc', 'membre-superieur', 'membre-inferieur'];
@@ -14,7 +15,7 @@ const args = process.argv.slice(2);
 let dossiers = args.filter(a => a !== '--regions');
 if (args.indexOf('--regions') >= 0) dossiers = dossiers.concat(REGIONS.map(r => '../docs/donnees/' + r));
 if (!dossiers.length) dossiers = ['../docs/donnees/'];
-for (const d of dossiers) { console.log('■', d); traiter(d.replace(/\/?$/, '/')); }
+for (const d of dossiers) { console.log('■', d); traiter(d.replace(/\/?$/, '/')); console.log('courbure', ecrireCourbure(d), 'octets'); }
 
 function traiter(D) {
 const OUT = D;

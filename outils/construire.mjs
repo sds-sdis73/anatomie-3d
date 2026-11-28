@@ -95,25 +95,54 @@ function extraire(o, systeme, chemin) {
   return { P: new Float32Array(P), K: Uint8Array.from(K), I: new Uint32Array(I) };
 }
 
+// Normales : calculées sur le maillage COMPLET (avant allègement), pondérées par l'angle de chaque triangle,
+// puis gardées pour les sommets conservés (l'allègement ne crée pas de sommets) : le maillage allégé est éclairé
+// comme l'original (os bien plus lisses, sans facettes), sans un triangle de plus.
+function normalesFines(m) {
+  const n = new Float32Array(m.P.length), P = m.P, I = m.I;
+  const e = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+  for (let t = 0; t < I.length; t += 3) {
+    const v = [I[t], I[t + 1], I[t + 2]];
+    const ux = P[v[1] * 3] - P[v[0] * 3], uy = P[v[1] * 3 + 1] - P[v[0] * 3 + 1], uz = P[v[1] * 3 + 2] - P[v[0] * 3 + 2];
+    const wx = P[v[2] * 3] - P[v[0] * 3], wy = P[v[2] * 3 + 1] - P[v[0] * 3 + 1], wz = P[v[2] * 3 + 2] - P[v[0] * 3 + 2];
+    let fx = uy * wz - uz * wy, fy = uz * wx - ux * wz, fz = ux * wy - uy * wx;
+    const fl = Math.hypot(fx, fy, fz); if (!fl) continue;
+    fx /= fl; fy /= fl; fz /= fl;
+    for (let k = 0; k < 3; k++) {
+      const a = v[k], b = v[(k + 1) % 3], c = v[(k + 2) % 3];
+      for (let j = 0; j < 3; j++) { e[j] = P[b * 3 + j] - P[a * 3 + j]; e[3 + j] = P[c * 3 + j] - P[a * 3 + j]; }
+      const l1 = Math.hypot(e[0], e[1], e[2]), l2 = Math.hypot(e[3], e[4], e[5]);
+      if (!l1 || !l2) continue;
+      const ang = Math.acos(Math.max(-1, Math.min(1, (e[0] * e[3] + e[1] * e[4] + e[2] * e[5]) / (l1 * l2))));
+      n[a * 3] += fx * ang; n[a * 3 + 1] += fy * ang; n[a * 3 + 2] += fz * ang;
+    }
+  }
+  for (let i = 0; i < n.length; i += 3) { const l = Math.hypot(n[i], n[i + 1], n[i + 2]) || 1; n[i] /= l; n[i + 1] /= l; n[i + 2] /= l; }
+  return n;
+}
+
 function alleger(m, ratio, minTri) {
   const tri = m.I.length / 3;
   const cible = Math.max(minTri, Math.round(tri * ratio));
+  if (!m.N) m.N = normalesFines(m);
+  const NF = m.N;
   if (tri <= cible) return m;
   let [idx] = MeshoptSimplifier.simplify(m.I, m.P, 3, cible * 3, 0.02, ['LockBorder']);
   if (idx.length / 3 > cible * 1.6) [idx] = MeshoptSimplifier.simplify(m.I, m.P, 3, cible * 3, 0.05, []);
   if (idx.length / 3 > cible * 2.5) [idx] = MeshoptSimplifier.simplify(m.I, m.P, 3, cible * 3, 0.25, []);
   // compactage des sommets utilisés
-  const remap = new Int32Array(m.P.length / 3).fill(-1); const P = [], K = [];
+  const remap = new Int32Array(m.P.length / 3).fill(-1); const P = [], K = [], N = [];
   const I = new Uint32Array(idx.length);
   for (let i = 0; i < idx.length; i++) {
     const o = idx[i];
-    if (remap[o] < 0) { remap[o] = P.length / 3; P.push(m.P[o * 3], m.P[o * 3 + 1], m.P[o * 3 + 2]); K.push(m.K[o]); }
+    if (remap[o] < 0) { remap[o] = P.length / 3; P.push(m.P[o * 3], m.P[o * 3 + 1], m.P[o * 3 + 2]); K.push(m.K[o]); N.push(NF[o * 3], NF[o * 3 + 1], NF[o * 3 + 2]); }
     I[i] = remap[o];
   }
-  return { P: new Float32Array(P), K: Uint8Array.from(K), I };
+  return { P: new Float32Array(P), K: Uint8Array.from(K), I, N: new Float32Array(N) };
 }
 
 function normales(m) {
+  if (m.N && m.N.length === m.P.length) return Int8Array.from(m.N, x => Math.round(x * 127));
   const n = new Float32Array(m.P.length);
   const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), ab = new THREE.Vector3(), ac = new THREE.Vector3();
   for (let i = 0; i < m.I.length; i += 3) {
@@ -405,7 +434,7 @@ function construireRegion(nomR) {
     const octets = [...DEMARRAGE].reduce((s, n) => s + (fs.existsSync(OUTR + n + '.bin') ? fs.statSync(OUTR + n + '.bin').size : 0), 0) + fs.statSync(OUTR + 'manifeste.json').size;
     if (octets > 8.9e6) { console.log('  ', (octets / 1e6).toFixed(1), 'Mo au démarrage : trop, facteur réduit'); F *= 0.95; continue; }
     // fichiers d'un ancien passage devenus inutiles (paquet sans pièce)
-    for (const f of fs.readdirSync(OUTR)) if (/\.bin$/.test(f) && !/^(ao-|fibres-)/.test(f) && !res.some(x => paquetDe(x.p) + '.bin' === f)) fs.unlinkSync(OUTR + f);
+    for (const f of fs.readdirSync(OUTR)) if (/\.bin$/.test(f) && !/^(ao-|fibres-|courbure)/.test(f) && !res.some(x => paquetDe(x.p) + '.bin' === f)) fs.unlinkSync(OUTR + f);
     console.log('■ région', nomR, ':', res.length, 'pièces dont', coupees, 'découpées au bord ;', Math.round(tri / 1000), 'k triangles au démarrage, facteur',
       F.toFixed(2), '(à la demande', F2.toFixed(2) + ') ;', (octets / 1e6).toFixed(2), 'Mo ;', Math.round((Date.now() - t0) / 1000), 's');
     return;

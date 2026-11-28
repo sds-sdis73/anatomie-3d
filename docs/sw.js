@@ -8,7 +8,7 @@ var FICHIERS = [
   './', 'index.html', 'style.css?v=4', 'app.js?v=6', 'vendor/three.min.js', 'vendor/OrbitControls.js', 'icone-180.png',
   'img/v-corps.jpg', 'img/v-tete.jpg', 'img/v-tronc.jpg', 'img/v-bras.jpg', 'img/v-jambe.jpg', 'img/v-squelette.jpg',
   'donnees/manifeste.json?v=1.3.0', 'donnees/fiches.json?v=1.3.0'
-].concat(['os', 'muscles', 'articulations', 'nerfs', 'peau', 'insertions', 'cardio', 'visceres', 'lymphatique', 'encephale', 'sens', 'ao-os', 'ao-muscles', 'fibres-s'].map(function (n) {
+].concat(['os', 'muscles', 'articulations', 'nerfs', 'peau', 'insertions', 'cardio', 'visceres', 'lymphatique', 'encephale', 'sens', 'ao-os', 'ao-muscles', 'fibres-s', 'courbure'].map(function (n) {
   return 'donnees/' + n + '.bin?v=1.3.0';
 }));
 // Régions détaillées (docs/donnees/<region>/) : seulement les paquets présents dans chaque région.
@@ -23,7 +23,7 @@ var REGIONS = {
 };
 Object.keys(REGIONS).forEach(function (r) {
   A_LA_DEMANDE.push('donnees/' + r + '/manifeste.json?v=' + DONNEES_REGIONS, 'donnees/' + r + '/fiches.json?v=' + DONNEES_REGIONS);
-  REGIONS[r].concat(['ao-os', 'ao-muscles', 'fibres-s']).forEach(function (n) { A_LA_DEMANDE.push('donnees/' + r + '/' + n + '.bin?v=' + DONNEES_REGIONS); });
+  REGIONS[r].concat(['ao-os', 'ao-muscles', 'fibres-s', 'courbure']).forEach(function (n) { A_LA_DEMANDE.push('donnees/' + r + '/' + n + '.bin?v=' + DONNEES_REGIONS); });
 });
 // fichier d'une région (donnees/<region>/…) : gardé par l'appli dans le cache des régions, pas dans celui de l'appli
 function estRegion(chemin) { return /\/donnees\/[^\/]+\//.test(chemin); }

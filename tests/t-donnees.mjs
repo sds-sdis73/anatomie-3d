@@ -49,6 +49,7 @@ for (const jeu of jeux) {
   r.ok(taille('ao-os.bin') === nO, jeu.nom + ' : ombres des os à jour (' + nO + ' sommets)', 'taille ' + taille('ao-os.bin') + ' — relancer outils/ao.mjs');
   r.ok(taille('ao-muscles.bin') === nM, jeu.nom + ' : ombres des muscles à jour', 'taille ' + taille('ao-muscles.bin') + ' — relancer outils/ao.mjs');
   r.ok(taille('fibres-s.bin') === nM * 4, jeu.nom + ' : fibres musculaires à jour', 'taille ' + taille('fibres-s.bin') + ' — relancer outils/ao.mjs');
+  r.ok(taille('courbure.bin') === nO + nM, jeu.nom + ' : courbure des os et muscles à jour', 'taille ' + taille('courbure.bin') + ' — relancer outils/courbure.mjs');
 
   // budget iPad mini 2 (A7, 1 Go)
   const tri = M.pieces.filter(p => DEMARRAGE.indexOf(p.paquet) >= 0 || p.paquet === 'muscles').reduce((s, p) => s + p.ic / 3, 0);

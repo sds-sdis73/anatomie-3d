@@ -15,13 +15,17 @@
 
   // Couleurs par classe de tissu (index stocké par sommet)
   var PALETTE = [];
-  PALETTE[0] = [214, 209, 199]; // os
-  PALETTE[1] = [196, 210, 220]; // cartilage
-  PALETTE[2] = [236, 232, 222]; // dent
-  PALETTE[3] = [198, 100, 84];  // muscle
-  PALETTE[4] = [228, 226, 221]; // tendon
-  PALETTE[5] = [210, 212, 208]; // ligament
-  PALETTE[6] = [185, 200, 214]; // capsule
+  // Famille de tissu par classe (attribut « tissu » du shader) : 1 muscle, 0,75 os, 0,5 ligament / cartilage, 0,25 tendon
+  var TISSU = { 0: 191, 1: 128, 2: 191, 3: 255, 4: 64, 5: 128, 6: 128 };
+  // Détails de rendu précalculés par outils/ao.mjs et outils/courbure.mjs (facultatifs : sans eux, rendu plus simple)
+  var DETAILS = ['ao-os', 'ao-muscles', 'fibres-s', 'courbure'];
+  PALETTE[0] = [212, 199, 178]; // os : beige chaud (creux brunis et arêtes éclaircies dans le shader)
+  PALETTE[1] = [184, 198, 214]; // cartilage : gris bleuté nacré
+  PALETTE[2] = [238, 230, 210]; // dent
+  PALETTE[3] = [158, 50, 42];   // muscle : rouge profond
+  PALETTE[4] = [232, 228, 220]; // tendon, aponévrose : blanc nacré
+  PALETTE[5] = [190, 198, 210]; // ligament : gris bleuté
+  PALETTE[6] = [176, 192, 208]; // capsule
   PALETTE[7] = [242, 201, 76];  // nerf
   PALETTE[8] = [224, 180, 152]; // peau
   PALETTE[9] = [217, 219, 234]; // fascia
@@ -219,16 +223,17 @@
   function creerMatcap() {
     var T = 256, d = new Uint8Array(T * T * 4);
     function nrm(v) { var l = Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); return [v[0] / l, v[1] / l, v[2] / l]; }
-    var L1 = nrm([-0.4, 0.55, 0.75]), L2 = nrm([0.65, 0.05, 0.45]), H = nrm([L1[0], L1[1], L1[2] + 1]);
+    var L1 = nrm([-0.35, 0.6, 0.8]), L2 = nrm([0.6, 0.1, 0.5]), H = nrm([L1[0], L1[1], L1[2] + 1]);
     for (var y = 0; y < T; y++) for (var x = 0; x < T; x++) {
       var nx = (x + 0.5) / T * 2 - 1, ny = (y + 0.5) / T * 2 - 1, r2 = nx * nx + ny * ny, i = (y * T + x) * 4;
       if (r2 > 1) { nx /= Math.sqrt(r2); ny /= Math.sqrt(r2); r2 = 1; }
       var nz = Math.sqrt(Math.max(0, 1 - r2));
       var d1 = Math.max(0, nx * L1[0] + ny * L1[1] + nz * L1[2]), d2 = Math.max(0, nx * L2[0] + ny * L2[1] + nz * L2[2]);
-      var dif = 0.16 + 0.78 * Math.pow(d1, 1.1) + 0.24 * d2 + 0.14 * (0.5 + 0.5 * ny) + 0.22 * Math.pow(1 - nz, 2.2);
+      // lumière douce : forte part ambiante (ciel clair au-dessus, sol un peu plus sombre), lampe principale enveloppante
+      var dif = 0.36 + 0.5 * Math.pow(0.5 + 0.5 * (nx * L1[0] + ny * L1[1] + nz * L1[2]), 1.6) + 0.12 * d2 + 0.1 * (0.5 + 0.5 * ny) + 0.12 * Math.pow(1 - nz, 2.5) + 0.06 * d1;
       var hd = Math.max(0, nx * H[0] + ny * H[1] + nz * H[2]);
-      var sp = Math.pow(hd, 48) + 0.25 * Math.pow(hd, 8);
-      d[i] = Math.min(255, dif / 1.4 * 255); d[i + 1] = Math.min(255, dif / 1.4 * 250); d[i + 2] = Math.min(255, dif / 1.4 * 242);
+      var sp = 0.7 * Math.pow(hd, 24) + 0.3 * Math.pow(hd, 6);
+      d[i] = Math.min(255, dif / 1.4 * 255); d[i + 1] = Math.min(255, dif / 1.4 * 252); d[i + 2] = Math.min(255, dif / 1.4 * 247);
       d[i + 3] = Math.min(255, sp * 255);
     }
     var t = new THREE.DataTexture(d, T, T, THREE.RGBAFormat);
@@ -240,12 +245,12 @@
     return [
       'precision highp float;',
       'uniform mat4 modelMatrix, modelViewMatrix, projectionMatrix; uniform mat3 normalMatrix;',
-      'attribute vec3 position, normal, color; attribute float ao, tissu, fs;',
-      'varying vec3 vN, vC, vP; varying float vAo, vT, vS;',
+      'attribute vec3 position, normal, color; attribute float ao, tissu, fs, cb;',
+      'varying vec3 vN, vC, vP; varying float vAo, vT, vS, vK;',
       avecCoupe ? 'varying vec3 vNm;' : '',
       'void main() {',
       '  vP = (modelMatrix * vec4(position, 1.0)).xyz;',
-      '  vN = normalize(normalMatrix * normal); vC = color; vAo = ao; vT = tissu; vS = fs;',
+      '  vN = normalize(normalMatrix * normal); vC = color; vAo = ao; vT = tissu; vS = fs; vK = cb;',
       avecCoupe ? '  vNm = mat3(modelMatrix) * normal;' : '',
       '  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);',
       '}'].join('\n');
@@ -260,37 +265,64 @@
       'precision highp float;',
       'uniform sampler2D matcap; uniform float fibresOn, endo, opacite; uniform vec3 ajout; uniform vec2 ecran;',
       avecCoupe ? 'uniform vec4 coupe; uniform vec3 cameraPosition; varying vec3 vNm;' : '',
-      'varying vec3 vN, vC, vP; varying float vAo, vT, vS;',
+      'varying vec3 vN, vC, vP; varying float vAo, vT, vS, vK;',
       'float h(float n) { return fract(sin(n * 0.1031 + 7.13) * 43758.5453); }',
       'float bruit(float x) { float i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f); return mix(h(i), h(i + 1.0), f); }',
       'void main() {',
       avecCoupe ? '  if (dot(vP, coupe.xyz) > coupe.w) discard;' : '',
       '  vec3 n = normalize(vN);',
       '  vec4 m = texture2D(matcap, vec2(n.x * 0.49 + 0.5, n.y * 0.49 + 0.5));',
-      '  vec3 alb = vC; float brille = 0.10;',
+      '  vec3 alb = vC; float brille = 0.08; float k = vK;',
+      // taches lentes en espace monde (cm) : rompent l'uniformité, communes à tous les tissus
+      '  vec3 q = vP * 0.9;',
+      '  float tache = sin(q.x * 1.3 + sin(q.y * 1.1)) * sin(q.y * 1.7 + sin(q.z * 1.3)) * sin(q.z * 1.5 + sin(q.x * 0.9));',
+      // vT : 1 = muscle, 0,75 = os, 0,5 = ligament / cartilage, 0,25 = tendon / aponévrose, 0 = autre
+      '  if (vT > 0.875) {',
       derivees ? [
-      '  if (vT > 0.5 && fibresOn > 0.5) {',
-      '    float u = vS;',
-      '    float fiable = smoothstep(0.3, 0.6, fwidth(u) / max(length(fwidth(vP)), 1e-5));',
-      '    float fx = u * 2.4; float cell = floor(fx);',
-      '    float bord = abs(fract(fx) - 0.5) * 2.0;',
-      '    float fadeG = clamp(1.6 - fwidth(fx) * 3.0, 0.0, 1.0) * fiable;',
-      '    float sillon = smoothstep(0.84, 1.0, bord) * (0.5 + 0.5 * h(cell * 3.7));',
-      '    float fu = u * 16.0 + h(cell) * 9.0;',
-      '    float fadeF = clamp(1.5 - fwidth(fu) * 2.2, 0.0, 1.0) * fiable;',
-      '    float fib = 0.6 * bruit(fu) + 0.4 * bruit(fu * 2.3 + 5.0);',
-      '    float ton = mix(1.0, 0.93 + 0.12 * h(cell), fadeG) * mix(1.0, 0.88 + 0.22 * fib, fadeF);',
-      '    alb *= ton * (1.0 - 0.32 * sillon * fadeG);',
-      '    brille = 0.07 + 0.09 * fib * fadeF;',
-      '  }'].join('\n') : '',
-      '  float occ = mix(0.15, 1.0, pow(clamp(vAo, 0.0, 1.0), 1.5));',
+      '    if (fibresOn > 0.5) {',
+      '      float u = vS; float fw = max(fwidth(u), 1e-5);',
+      '      float fiable = smoothstep(0.3, 0.6, fw / max(length(fwidth(vP)), 1e-5));',
+      // faisceaux (bandes de 3 mm séparées par un sillon)
+      '      float fx = u * 3.2; float cell = floor(fx);',
+      '      float bord = abs(fract(fx) - 0.5) * 2.0;',
+      '      float fadeG = clamp(1.6 - fwidth(fx) * 3.0, 0.0, 1.0) * fiable;',
+      '      float sillon = smoothstep(0.8, 1.0, bord) * (0.5 + 0.5 * h(cell * 3.7));',
+      // fibres fines : leur largeur suit l'écran (≈ 3 pixels) entre 0,15 et 2,5 mm, deux octaves fondues
+      '      float lv = log2(0.3 / fw); float l0 = floor(lv);',
+      '      float f0 = exp2(clamp(l0, 2.0, 6.0)); float t = l0 < 6.0 ? lv - l0 : 0.0;',
+      '      float o = h(cell) * 9.0;',
+      '      float fib = mix(bruit(u * f0 + o), bruit(u * f0 * 2.0 + o + 3.0), t);',
+      '      float fadeF = clamp(1.5 - fw * f0 * 2.2, 0.0, 1.0) * fiable * (0.75 + 0.25 * tache);',
+      '      alb *= mix(1.0, 0.92 + 0.14 * h(cell), fadeG) * mix(1.0, 0.78 + 0.36 * fib, fadeF) * (1.0 - 0.3 * sillon * fadeG);',
+      '      brille = 0.06 + 0.1 * fib * fadeF;',
+      '    }'].join('\n') : '',
+      '    alb *= 1.0 + 0.14 * k + 0.04 * tache;',
+      '  } else if (vT > 0.625) {',
+      // os : porosité fine (produit de sinus, ≈ 2 mm), creux brunis, arêtes éclaircies
+      '    vec3 g = vP * 5.3;',
+      '    float por = sin(g.x * 1.9 + 2.0 * sin(g.y * 1.3)) * sin(g.y * 2.1 + 2.0 * sin(g.z * 1.1)) * sin(g.z * 2.2 + 2.0 * sin(g.x * 1.7));',
+      '    vec3 g2 = vP * 1.4;',
+      '    float mar = sin(g2.x * 1.7 + sin(g2.z * 2.3)) * sin(g2.y * 1.9 + sin(g2.x * 1.3)) * sin(g2.z * 2.1 + sin(g2.y * 1.6));',
+      derivees ? '    float fadeP = clamp(1.8 - length(fwidth(g)) * 1.2, 0.0, 1.0);' : '    float fadeP = 0.4;',
+      '    alb *= 1.0 + (0.1 * por * fadeP + 0.07 * mar) * (0.6 + 0.4 * tache) + 0.03 * tache;',
+      '    alb = mix(alb, alb * vec3(0.76, 0.62, 0.48), clamp(-k * 1.5, 0.0, 1.0) * 0.85);',
+      '    alb *= 1.0 + 0.16 * max(k, 0.0);',
+      '    brille = 0.05;',
+      '  } else if (vT > 0.125) {',
+      // ligaments, cartilages, tendons : nacré (reflet plus large, liseré bleuté sur les bords)
+      '    alb *= 0.96 + 0.06 * tache;',
+      '    brille = vT > 0.375 ? 0.16 : 0.22;',
+      '    alb += vec3(0.02, 0.04, 0.08) * (1.0 - n.z) * (vT > 0.375 ? 1.0 : 0.5);',
+      '  }',
+      // ombres de contact marquées, teintées chaud (creux brun-rouge plutôt que gris)
+      '  float occ = mix(0.1, 1.0, pow(clamp(vAo, 0.0, 1.0), 1.3));',
       // près du plan de coupe, les creux mis à nu (canal vertébral, intérieur du crâne) gardaient l'ombre calculée pour le
       // corps fermé et paraissaient noirs : on relève cette ombre sur les 4 cm qui bordent la coupe, seulement pour les
-      // surfaces qu'on regarde à travers la coupe (caméra du côté retiré) ou tournées vers la partie retirée ;
-      // un muscle vu de face, caméra du côté conservé ou dans le plan, n'est pas éclairci (pas de bande claire)
+      // surfaces qu'on regarde à travers la coupe (caméra du côté retiré) ou tournées vers la partie retirée
       avecCoupe ? '  occ = mix(occ, max(occ, 0.8), (1.0 - smoothstep(0.0, 4.0, coupe.w - dot(vP, coupe.xyz)))'
         + ' * max(smoothstep(0.15, 0.5, dot(normalize(vNm), coupe.xyz)), smoothstep(0.0, 8.0, dot(cameraPosition, coupe.xyz) - coupe.w)));' : '',
-      '  vec3 col = alb * m.rgb * 1.4 * occ + vec3(m.a) * brille * occ + ajout;',
+      '  vec3 occC = occ * mix(vec3(0.86, 0.64, 0.56), vec3(1.0), occ);',
+      '  vec3 col = alb * m.rgb * 1.4 * occC + vec3(m.a) * brille * occ + ajout;',
       // face intérieure vue à travers la coupe : teinte unie de la tranche
       avecCoupe ? '  if (!gl_FrontFacing) col = vC * vec3(0.66, 0.6, 0.58) + ajout;' : '',
       '  if (endo > 0.5) {',
@@ -325,6 +357,32 @@
     bon: tissu({ ajout: 0x1f6b2e }),
     cible: tissu({ ajout: 0xd06000 })
   };
+  // Peau « fantôme » : silhouette blanche translucide autour du corps quand la peau n'est pas affichée (Réglages).
+  // Dessinée AVANT les pièces opaques (renderOrder négatif, sans écrire la profondeur) : os et muscles la recouvrent
+  // et restent intacts ; elle n'éclaircit que le fond autour d'eux. Couleur prémultipliée (canevas à fond transparent).
+  var FANTOME = new THREE.RawShaderMaterial({
+    vertexShader: ['precision highp float;', 'uniform mat4 modelViewMatrix, projectionMatrix; uniform mat3 normalMatrix;',
+      'attribute vec3 position, normal; varying vec3 vN;',
+      'void main() { vN = normalize(normalMatrix * normal); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }'].join('\n'),
+    fragmentShader: ['precision mediump float;', 'uniform float sombre; varying vec3 vN;',
+      'void main() {',
+      '  float b = 1.0 - abs(normalize(vN).z); b = b * b;',
+      '  float a = mix(0.72, 0.95, b * b) * mix(1.0, 0.3, sombre);',
+      '  vec3 c = mix(vec3(1.0), vec3(0.8, 0.82, 0.85), b * b * b * (1.0 - sombre));',
+      '  gl_FragColor = vec4(c * a, a);',
+      '}'].join('\n'),
+    uniforms: { sombre: { value: 0 } }, depthWrite: false, transparent: false, blending: THREE.CustomBlending
+  });
+  FANTOME.blendSrc = FANTOME.blendSrcAlpha = THREE.OneFactor;
+  FANTOME.blendDst = FANTOME.blendDstAlpha = THREE.OneMinusSrcAlphaFactor;
+  var fantome = {}; // id de la peau → affichée en silhouette
+  etat.silhouette = lirePref('silhouette', '1') === '1';
+  etat.fondSombre = lirePref('fondSombre', '0') === '1';
+  function appliquerFond() {
+    classe(document.body, 'fond-sombre', etat.fondSombre);
+    FANTOME.uniforms.sombre.value = etat.fondSombre ? 1 : 0;
+    demanderRendu();
+  }
   var shaderCoupe = false;
   function basculerShaderCoupe(on) {
     if (on === shaderCoupe) return;
@@ -337,6 +395,7 @@
     }
   }
   function materiauPour(p) {
+    if (fantome[p.id]) return FANTOME;
     if (etat.quiz && etat.quiz.marque && etat.quiz.marque[p.id]) return MAT[etat.quiz.marque[p.id]];
     if (etat.selection[p.id]) return (etat.insertions || etat.transp[p.id]) ? MAT.selTransp : MAT.sel;
     if (etat.transp[p.id]) return MAT.transp;
@@ -402,14 +461,17 @@
       col[v * 3] = Math.min(255, c[0] * f); col[v * 3 + 1] = Math.min(255, c[1] * f); col[v * 3 + 2] = Math.min(255, c[2] * f);
     }
     var tis = new Uint8Array(p.vc);
-    for (var w = 0; w < p.vc; w++) tis[w] = cls[w] === 3 ? 255 : 0;
+    // famille de tissu pour le shader : muscle, os (et dents), ligament / cartilage / capsule, tendon / aponévrose
+    for (var w = 0; w < p.vc; w++) tis[w] = TISSU[cls[w]] || 0;
     var aoTab = AO.os && p.couche === 'os' ? AO.os.subarray(AO.off[p.id], AO.off[p.id] + p.vc)
       : AO.muscles && p.couche === 'muscles' ? AO.muscles.subarray(AO.off[p.id], AO.off[p.id] + p.vc) : null;
     var fsTab = AO.fs && p.couche === 'muscles' ? AO.fs.subarray(AO.off[p.id], AO.off[p.id] + p.vc) : null;
+    var cbTab = AO.cb && AO.offCb[p.id] !== undefined ? AO.cb.subarray(AO.offCb[p.id], AO.offCb[p.id] + p.vc) : null;
     var g = new THREE.BufferGeometry();
     g.setAttribute('ao', new THREE.BufferAttribute(aoTab ? new Uint8Array(aoTab) : remplir(new Uint8Array(p.vc), 255), 1, true));
     g.setAttribute('tissu', new THREE.BufferAttribute(tis, 1, true));
     g.setAttribute('fs', new THREE.BufferAttribute(fsTab ? new Float32Array(fsTab) : new Float32Array(p.vc), 1));
+    g.setAttribute('cb', new THREE.BufferAttribute(cbTab ? new Int8Array(cbTab) : new Int8Array(p.vc), 1, true));
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     g.setAttribute('normal', new THREE.BufferAttribute(nrm, 3, true));
     g.setAttribute('color', new THREE.BufferAttribute(col, 3, true));
@@ -440,13 +502,16 @@
   }
   function remplir(t, v) { for (var i = 0; i < t.length; i++) t[i] = v; return t; }
   // ombres de contact (os, muscles) et coordonnée des fibres (muscles), dans l'ordre du manifeste
-  var AO = { os: null, muscles: null, fs: null, off: {} };
+  // et courbure (os et muscles mêlés, dans l'ordre du manifeste : arêtes > 0, creux < 0)
+  var AO = { os: null, muscles: null, fs: null, cb: null, off: {}, offCb: {} };
   function preparerAO(bufs) {
-    var oO = 0, oM = 0;
+    var oO = 0, oM = 0, oC = 0;
     M.pieces.forEach(function (p) {
       if (p.couche === 'os') { AO.off[p.id] = oO; oO += p.vc; }
       else if (p.couche === 'muscles') { AO.off[p.id] = oM; oM += p.vc; }
+      if (p.couche === 'os' || p.couche === 'muscles') { AO.offCb[p.id] = oC; oC += p.vc; }
     });
+    if (bufs.cb && bufs.cb.byteLength === oC) AO.cb = new Int8Array(bufs.cb);
     if (bufs.os && bufs.os.byteLength === oO) AO.os = new Uint8Array(bufs.os);
     if (bufs.muscles && bufs.muscles.byteLength === oM) AO.muscles = new Uint8Array(bufs.muscles);
     if (bufs.fs && bufs.fs.byteLength === oM * 4) AO.fs = new Float32Array(bufs.fs);
@@ -463,7 +528,7 @@
     jeu.gen++;
     for (var i = 0; i < meshes.length; i++) if (meshes[i]) meshes[i].geometry.dispose();
     if (groupe) scene.remove(groupe);
-    meshes = []; paquetsPrets = {}; paquetsEnCours = {}; AO = { os: null, muscles: null, fs: null, off: {} };
+    meshes = []; fantome = {}; paquetsPrets = {}; paquetsEnCours = {}; AO = { os: null, muscles: null, fs: null, cb: null, off: {}, offCb: {} };
     fiches = null; indexRecherche = []; M = null; boite = null; jeu.dossier = null; contenu = null;
     etat.selection = {}; etat.sel = null; etat.masques = {}; etat.isole = null; etat.transp = {}; etat.insertions = false;
     majEtiquette();
@@ -516,11 +581,11 @@
       scene.add(groupe);
       M.pieces.forEach(function (p) { if (PAQUETS.indexOf(p.paquet) >= 0) tailles[p.paquet] = Math.max(tailles[p.paquet] || 0, p.o + p.ob[0] + p.ob[1] + p.ob[2] + p.ic * (p.u32 ? 4 : 2)); });
       var presents = PAQUETS.filter(function (n) { return tailles[n]; }); // une région peut ne pas avoir de peau, de nerfs…
-      var details = Promise.all(['ao-os', 'ao-muscles', 'fibres-s'].map(function (n) {
+      var details = Promise.all(DETAILS.map(function (n) {
         return charger(DONNEES + n + '.bin?v=' + V_JEU, 'arraybuffer', null, 0, requetesJeu).catch(function () { return null; });
       })).then(function (b) {
-        ['ao-os', 'ao-muscles', 'fibres-s'].forEach(function (n, i) { garder(n + '.bin', b[i], 'application/octet-stream'); });
-        preparerAO({ os: b[0], muscles: b[1], fs: b[2] });
+        DETAILS.forEach(function (n, i) { garder(n + '.bin', b[i], 'application/octet-stream'); });
+        preparerAO({ os: b[0], muscles: b[1], fs: b[2], cb: b[3] });
       });
       return Promise.all([details].concat(presents.map(function (nom) {
         return charger(DONNEES + nom + '.bin?v=' + V_JEU, 'arraybuffer', function (l) { recus[nom] = l; maj(); }, tailles[nom], requetesJeu).then(function (buf) {
@@ -586,7 +651,7 @@
   // Tout ou rien : si un enregistrement échoue (quota de Safari ≈ 50 Mo), on retire toute la région du cache.
   var gardes = {}; // dossier → 'en cours' | 'complète' | 'échec'
   function fichiersRegion(dossier) {
-    var paq = {}, l = ['manifeste.json', 'fiches.json', 'ao-os.bin', 'ao-muscles.bin', 'fibres-s.bin'];
+    var paq = {}, l = ['manifeste.json', 'fiches.json'].concat(DETAILS.map(function (n) { return n + '.bin'; }));
     M.pieces.forEach(function (p) { paq[p.paquet] = true; });
     return l.concat(Object.keys(paq).map(function (n) { return n + '.bin'; })).map(function (f) { return 'donnees/' + dossier + f + '?v=' + DONNEES_REGIONS; });
   }
@@ -731,6 +796,11 @@
       if (etat.isole) v = !!etat.isole[p.id] || (modeIns && p.couche === 'os');
       if (etat.masques[p.id]) v = false;
       if (v && coupee(p)) v = false;
+      if (p.couche === 'peau') { // silhouette quand la peau n'est pas affichée (pas en isolement, coupe ni insertions)
+        var f = !v && etat.silhouette && !etat.isole && !modeIns && !etat.coupe && !etat.masques[p.id];
+        if (f !== !!fantome[p.id]) { fantome[p.id] = f; m.material = materiauPour(p); m.renderOrder = f ? -1 : 3; }
+        if (f) v = true;
+      }
       m.visible = v;
     }
     majEtat();
@@ -750,7 +820,7 @@
       var m = meshes[i];
       if (!m || !m.visible) continue;
       var p = m.userData.p;
-      if (p.couche === 'peau' && etat.peauTransp && !pourDessin) continue;
+      if (p.couche === 'peau' && (fantome[p.id] || (etat.peauTransp && !pourDessin))) continue;
       if (p.couche === 'insertions' && pourDessin) continue;
       if (etat.transp[p.id] && !pourDessin) continue;
       cibles.push(m);
@@ -1185,6 +1255,8 @@
     el('t-endoscope').checked = etat.endoscope;
     el('t-peau-transp').checked = etat.peauTransp;
     el('t-capsules').checked = etat.capsules;
+    el('t-silhouette').checked = etat.silhouette;
+    el('t-fond-sombre').checked = etat.fondSombre;
   }
   function apresChangementCouches() {
     if (etat.sel && meshes[etat.sel.id] && !visibleSelonCouches(etat.sel) && !etat.isole) choisir(null);
@@ -1308,6 +1380,9 @@
   el('t-endoscope').onchange = function () { etat.endoscope = this.checked; appliquerLumiere(); };
   el('t-fibres').checked = UNI.fibresOn.value === 1;
   el('t-fibres').onchange = function () { UNI.fibresOn.value = this.checked ? 1 : 0; ecrirePref('fibres', this.checked ? '1' : '0'); demanderRendu(); };
+  el('t-silhouette').onchange = function () { etat.silhouette = this.checked; ecrirePref('silhouette', this.checked ? '1' : '0'); majVisibilite(); };
+  el('t-fond-sombre').onchange = function () { etat.fondSombre = this.checked; ecrirePref('fondSombre', this.checked ? '1' : '0'); appliquerFond(); };
+  appliquerFond();
 
   // ---------- Panneaux ----------
   var boutonsPanneau = document.querySelectorAll('[data-panneau]');
@@ -2145,8 +2220,8 @@
     manifeste: function () { return M; },
     jeu: function () { return { dossier: jeu.dossier, region: etat.region, pieces: M ? M.pieces.length : 0 }; },
     surAccueil: function () { return document.body.classList.contains('sur-accueil'); },
-    visibles: function () { var n = 0; for (var i = 0; i < meshes.length; i++) if (meshes[i] && meshes[i].visible) n++; return n; },
-    visiblesPar: function () { var r = {}; for (var i = 0; i < meshes.length; i++) { var m = meshes[i]; if (m && m.visible) { var c = m.userData.p.couche; r[c] = (r[c] || 0) + 1; } } return r; },
+    visibles: function () { var n = 0; for (var i = 0; i < meshes.length; i++) if (meshes[i] && meshes[i].visible && !fantome[i]) n++; return n; },
+    visiblesPar: function () { var r = {}; for (var i = 0; i < meshes.length; i++) { var m = meshes[i]; if (m && m.visible && !fantome[i]) { var c = m.userData.p.couche; r[c] = (r[c] || 0) + 1; } } return r; },
     viser: function (x, y) { var h = viser(x, y, false); return h ? { id: h.object.userData.p.id, en: h.object.userData.p.en, fr: h.object.userData.p.fr, couche: h.object.userData.p.couche, point: h.point.toArray() } : null; },
     etiquette: function () {
       var r = etiq.getBoundingClientRect();
