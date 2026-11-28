@@ -1,15 +1,15 @@
 // Service worker : garde l'application et le modèle en mémoire pour fonctionner sans connexion.
-var CACHE = 'anatomie3d-1.3.0';
+var CACHE = 'anatomie3d-1.3.1';
 // Version des DONNÉES des régions (même valeur que DONNEES_REGIONS dans app.js), distincte de celle de l'appli :
 // une mise à jour de l'appli garde les régions déjà téléchargées sur l'iPad.
 var DONNEES_REGIONS = '1.3.0';
 var CACHE_REGIONS = 'anatomie3d-regions-' + DONNEES_REGIONS;
 var FICHIERS = [
-  './', 'index.html', 'style.css?v=4', 'app.js?v=6', 'vendor/three.min.js', 'vendor/OrbitControls.js', 'icone-180.png',
+  './', 'index.html', 'style.css?v=5', 'app.js?v=7', 'vendor/three.min.js', 'vendor/OrbitControls.js', 'icone-180.png',
   'img/v-corps.jpg', 'img/v-tete.jpg', 'img/v-tronc.jpg', 'img/v-bras.jpg', 'img/v-jambe.jpg', 'img/v-squelette.jpg',
-  'donnees/manifeste.json?v=1.3.0', 'donnees/fiches.json?v=1.3.0'
+  'donnees/manifeste.json?v=1.3.1', 'donnees/fiches.json?v=1.3.1'
 ].concat(['os', 'muscles', 'articulations', 'nerfs', 'peau', 'insertions', 'cardio', 'visceres', 'lymphatique', 'encephale', 'sens', 'ao-os', 'ao-muscles', 'fibres-s'].map(function (n) {
-  return 'donnees/' + n + '.bin?v=1.3.0';
+  return 'donnees/' + n + '.bin?v=1.3.1';
 }));
 // Régions détaillées (docs/donnees/<region>/) : seulement les paquets présents dans chaque région.
 // Elles ne sont PAS mises en cache à l'installation (≈ 52 Mo, trop pour l'iPad mini 2 d'un coup) :

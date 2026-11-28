@@ -4,7 +4,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.3.0';
+  var VERSION = '1.3.1';
   // Version des DONNÉES des régions, distincte de celle de l'appli (même valeur dans sw.js) : une mise à jour de l'appli
   // n'efface pas les régions déjà gardées sur l'iPad. À changer seulement quand les fichiers des régions changent.
   var DONNEES_REGIONS = '1.3.0';
@@ -1156,11 +1156,11 @@
   function peauId() { for (var i = 0; i < M.pieces.length; i++) if (M.pieces[i].couche === 'peau') return M.pieces[i].id; return -1; }
 
   // ---------- Règle des couches ----------
-  var HAUT_RANG = 34;
+  var HAUT_RANG = 52; // pas d'un rang de la règle : 44 px de cible + 8 px d'écart
   var regleEl = el('regle'), rangsEl = regleEl.querySelector('.rangs');
   var rangsDom = regleEl.querySelectorAll('.rang');
   function synchroniserCommandes() {
-    el('regle-curseur').style.top = (etat.regle * HAUT_RANG - 9) + 'px';
+    el('regle-curseur').style.top = (etat.regle * HAUT_RANG - 10) + 'px';
     el('regle-plein').style.height = ((6 - etat.regle) * HAUT_RANG) + 'px';
     for (var i = 0; i < rangsDom.length; i++) {
       var c = COUCHES[i];
@@ -1228,7 +1228,7 @@
 
   // Glisser le doigt sur la règle : un seul geste enlève ou remet les couches
   var glisse = null;
-  function rangSous(y) { var r = rangsEl.getBoundingClientRect(); return Math.max(0, Math.min(6, Math.floor((y - r.top) / HAUT_RANG))); }
+  function rangSous(y) { var r = rangsEl.getBoundingClientRect(); return Math.max(0, Math.min(6, Math.floor((y - r.top + 4) / HAUT_RANG))); } // l'écart compte pour moitié à chaque rang
   function estOeil(t) { return t && t.classList && t.classList.contains('oeil'); }
   function regleDebut(y) {
     if (glisse) clearTimeout(glisse.minuterie);
@@ -1278,7 +1278,27 @@
     apresChangementCouches();
   }
   var yeuxSys = document.querySelectorAll('#systemes .oeil');
-  for (var ys = 0; ys < yeuxSys.length; ys++) yeuxSys[ys].onclick = function () { basculerSysteme(this.getAttribute('data-s')); };
+  // toute la ligne d'un système est une cible (pas seulement le rond) ; le nom « Organes › » déplie la sous-liste
+  var lignesSys = document.querySelectorAll('#systemes .rang-sys');
+  for (var ys = 0; ys < lignesSys.length; ys++) lignesSys[ys].onclick = function (e) {
+    if (e.target.closest && e.target.closest('.deplier')) return;
+    basculerSysteme(this.querySelector('.oeil').getAttribute('data-s'));
+  };
+  // Panneau des couches repliable, état gardé sur l'appareil ; replié ou déplié, la région se recadre sur la place libre
+  function basculerPanneauCouches(replie, recadrer) {
+    classe(document.body, 'couches-repliees', replie);
+    var b = el('b-couches'), t = replie ? 'Afficher le panneau des couches' : 'Masquer le panneau des couches';
+    classe(b, 'actif', !replie); b.title = t; b.setAttribute('aria-label', t); b.setAttribute('aria-pressed', replie ? 'false' : 'true');
+    ecrirePref('couchesRepliees', replie ? '1' : '0');
+    largCouches = -1; tailleEtiq = null;
+    if (recadrer && M && !document.body.classList.contains('sur-accueil')) {
+      var d = camera.position.clone().sub(controls.target).normalize();
+      cadrerRegion(false, [d.x, d.y, d.z]);
+    }
+    demanderRendu();
+  }
+  el('b-couches').onclick = function () { fermerMenu(); basculerPanneauCouches(!document.body.classList.contains('couches-repliees'), true); };
+  basculerPanneauCouches(lirePref('couchesRepliees', '0') === '1', false);
   el('b-organes').onclick = function () {
     var o = el('organes'), ouvert = o.classList.contains('cache');
     classe(o, 'cache', !ouvert); classe(el('organes-fleche'), 'ouvert', ouvert);
@@ -2141,7 +2161,8 @@
     },
     planCoupe: function () { return etat.coupe ? UNI.coupe.value.toArray() : null; },
     regionGardee: function (d) { return gardes[d] || ''; },
-    boiteRegion: function () { return boiteRegion(); }, camera: camera, controls: controls, renderer: renderer, scene: scene,
+    boiteRegion: function () { return boiteRegion(); },
+    zoneLibre: function () { return zoneLibre(); }, camera: camera, controls: controls, renderer: renderer, scene: scene,
     manifeste: function () { return M; },
     jeu: function () { return { dossier: jeu.dossier, region: etat.region, pieces: M ? M.pieces.length : 0 }; },
     surAccueil: function () { return document.body.classList.contains('sur-accueil'); },

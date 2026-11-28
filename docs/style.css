@@ -46,11 +46,11 @@ body.dessin-ecran #calque { pointer-events: auto; }
   height: calc(var(--haut) + env(safe-area-inset-top)); padding: 0 12px; padding-top: env(safe-area-inset-top);
   border-width: 0 0 1px 0; display: flex; align-items: center;
 }
-#b-accueil { width: 150px; height: 44px; text-align: left; padding-left: 6px; color: var(--texte2); font-size: 16px; }
+#b-accueil { width: 204px; height: 44px; text-align: left; padding-left: 6px; color: var(--texte2); font-size: 16px; }
 #titre { flex: 1; text-align: center; font-size: 17px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #titre small { color: var(--texte2); font-weight: 400; font-size: 15px; }
-.icos { width: 150px; display: flex; justify-content: flex-end; }
-.ico { width: 40px; height: 40px; margin-left: 8px; border-radius: 50%; background: var(--fond2); display: flex; align-items: center; justify-content: center; }
+.icos { width: 204px; display: flex; justify-content: flex-end; }
+.ico { width: 44px; height: 44px; margin-left: 8px; border-radius: 50%; background: var(--fond2); display: flex; align-items: center; justify-content: center; }
 .ico svg { width: 21px; height: 21px; }
 .ico.actif { background: var(--accent-doux); color: var(--accent-clair); }
 
@@ -61,36 +61,46 @@ body.dessin-ecran #calque { pointer-events: auto; }
   border-radius: 16px; padding: 12px 10px 10px 12px; display: flex; flex-direction: column; font-size: 14px;
 }
 #couches h4 { margin: 0 0 6px; font-size: 15px; font-weight: 600; letter-spacing: .3px; }
+/* Cibles pour le doigt (écran de 7,9 pouces) : chaque ligne et chaque bouton fait au moins 44 × 44 px, 8 px les séparent. */
 #regle { position: relative; padding-left: 30px; flex: none; touch-action: none; }
-#regle .piste { position: absolute; left: 9px; top: 17px; bottom: 17px; width: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.14); }
+#regle .piste { position: absolute; left: 9px; top: 22px; bottom: 22px; width: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.14); }
 #regle-plein { position: absolute; left: 0; right: 0; bottom: 0; height: 0; border-radius: 3px; background: var(--accent); }
 #regle-curseur {
-  position: absolute; left: -6px; top: -9px; width: 18px; height: 18px; border-radius: 50%; background: #fff;
+  position: absolute; left: -7px; top: -10px; width: 20px; height: 20px; border-radius: 50%; background: #fff;
   box-shadow: 0 0 0 5px rgba(227, 135, 111, 0.35);
 }
-.rang, .rang-sys { display: flex; align-items: center; height: 34px; }
+.rang, .rang-sys { display: flex; align-items: center; height: 44px; }
+.rang + .rang { margin-top: 8px; }
 .rang .nom, .rang-sys .nom { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rang.ote .nom { color: var(--texte2); text-decoration: line-through; }
 .rang.seule .nom { color: var(--accent-clair); font-weight: 600; }
 .rang.seule .nom:after { content: " · seule"; font-weight: 400; color: var(--texte2); }
-.oeil { flex: none; width: 34px; height: 34px; position: relative; }
+.oeil { flex: none; width: 44px; height: 44px; position: relative; }
 .oeil:before {
-  content: ""; position: absolute; left: 11px; top: 11px; width: 12px; height: 12px; border-radius: 50%;
-  border: 1.5px solid var(--texte2);
+  content: ""; position: absolute; left: 8px; top: 8px; width: 28px; height: 28px; border-radius: 50%;
+  border: 2px solid var(--texte2); box-sizing: border-box;
 }
 .oeil.on:before { background: #fff; border-color: #fff; }
 .oeil.partiel:before { background: linear-gradient(90deg, #fff 50%, transparent 50%); border-color: #fff; }
-#couches .sep { border-top: 1px solid var(--bord); margin: 6px 0 4px; flex: none; }
+#couches .sep { border-top: 1px solid var(--bord); margin: 8px 0; flex: none; }
+/* la liste des systèmes défile si tout ne tient pas en hauteur (la règle, elle, reste fixe pour le glisser) */
 #systemes { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y; }
-.rang-sys { height: 32px; }
+#systemes > * + *, #organes > * + * { margin-top: 8px; }
+.rang-sys { cursor: pointer; }
 .rang-sys.sous { padding-left: 14px; font-size: 13.5px; color: #cfd6dd; }
-.deplier { text-align: left; height: 32px; }
+.deplier { flex: 1; text-align: left; height: 44px; }
 #organes-fleche { display: inline-block; color: var(--texte2); transition: transform .15s; }
 #organes-fleche.ouvert { transform: rotate(90deg); }
 .cote { flex: none; display: flex; margin-top: 8px; }
-.cote button { flex: 1; height: 36px; border-radius: 9px; background: var(--fond2); color: var(--texte2); font-size: 13.5px; }
-.cote button + button { margin-left: 5px; }
+.cote button { flex: 1; height: 44px; border-radius: 10px; background: var(--fond2); color: var(--texte2); font-size: 13.5px; }
+.cote button + button { margin-left: 8px; }
 .cote button.actif { background: var(--accent); color: #1b1210; font-weight: 600; }
+/* panneau des couches replié : la place libérée va au corps et aux barres du bas */
+body.couches-repliees #couches { display: none; }
+body.couches-repliees #zone-outils { right: 0; }
+body.couches-repliees #barre-quiz { right: 12px; }
+body.couches-repliees #p-coupe { left: calc(50% - 235px); }
+body.couches-repliees #barre-dessin { left: 50%; }
 
 /* ---------- Barre d'outils ---------- */
 #zone-outils {
@@ -345,7 +355,7 @@ body:not(.sur-accueil) #accueil { display: none; }
   #p-coupe, #barre-dessin { left: 50%; }
   #p-coupe { margin-left: -235px; }
   #barre-quiz { right: 12px; }
-  #b-accueil, .icos { width: 140px; }
+  #b-accueil, .icos { width: 204px; }
 }
 @media (max-width: 700px) {
   :root { --larg-couches: 200px; }

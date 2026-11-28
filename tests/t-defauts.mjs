@@ -345,6 +345,72 @@ export default async function (nav, url) {
   r.ok(!erreurs.length, 'défauts d’interface : aucune erreur dans la console', erreurs.slice(0, 4).join(' | '));
   await page.close();
 
+  // =================== Retours sur l'iPad après la 1.3.0 ===================
+  // ---------- R2. Cibles du panneau des couches assez grandes et espacées pour le doigt ----------
+  await section(r, 'R2', async () => {
+    const { page: pg } = await ouvrirAppli(nav, url);
+    const mesures = await pg.evaluate(() => {
+      const lignes = [...document.querySelectorAll('#couches .rang, #couches .rang-sys')].filter(e => e.offsetParent);
+      const boutons = [...document.querySelectorAll('#couches button')].filter(e => e.offsetParent);
+      const trop = [...lignes, ...boutons].map(e => ({ e, r: e.getBoundingClientRect() })).filter(x => x.r.width < 44 || x.r.height < 44)
+        .map(x => (x.e.id || x.e.className || x.e.textContent).toString().slice(0, 30) + ' ' + Math.round(x.r.width) + '×' + Math.round(x.r.height));
+      // écarts entre lignes voisines d'une même liste, et entre les boutons du côté
+      const ecarts = [];
+      for (const liste of [document.querySelectorAll('#regle .rang'), document.querySelectorAll('#systemes > .rang-sys, #organes:not(.cache) > .rang-sys')]) {
+        const r2 = [...liste].filter(e => e.offsetParent).map(e => e.getBoundingClientRect()).sort((a, b) => a.top - b.top);
+        for (let i = 1; i < r2.length; i++) ecarts.push(Math.round(r2[i].top - r2[i - 1].bottom));
+      }
+      const cote = [...document.querySelectorAll('#cote-epluche button')].map(e => e.getBoundingClientRect());
+      for (let i = 1; i < cote.length; i++) ecarts.push(Math.round(cote[i].left - cote[i - 1].right));
+      const rond = getComputedStyle(document.querySelector('#regle .oeil'), '::before');
+      return { trop, ecartMin: Math.min.apply(null, ecarts), rond: [parseFloat(rond.width), parseFloat(rond.height)] };
+    });
+    r.ok(!mesures.trop.length, 'panneau des couches : chaque ligne et chaque bouton offre une cible d’au moins 44 × 44 px', mesures.trop.slice(0, 6).join(' | '));
+    r.ok(mesures.ecartMin >= 8, 'panneau des couches : au moins 8 px entre deux cibles voisines', 'écart minimal ' + mesures.ecartMin + ' px');
+    r.ok(mesures.rond[0] >= 28 && mesures.rond[1] >= 28, 'l’œil d’une couche mesure au moins 28 px', mesures.rond.join(' × '));
+    // toucher le bord d'une ligne, pas le rond
+    const bord = async sel => pg.evaluate(s => { const e = document.querySelector(s); e.scrollIntoView(); const r2 = e.getBoundingClientRect(); return [r2.left + 6, r2.top + r2.height / 2]; }, sel);
+    const [xm, ym] = await bord('#regle .rang[data-i="4"]');
+    await toucher(pg, xm, ym);
+    r.ok(await pg.evaluate(() => window.__anatomie.etat.regle) === 4, 'toucher le bord de la ligne « Muscles profonds » y place la règle');
+    const [xn, yn] = await bord('#systemes .rang-sys:first-child');
+    await toucher(pg, xn, yn);
+    r.ok(await pg.evaluate(() => window.__anatomie.etat.nerfs) === true, 'toucher le bord de la ligne « Nerfs » (pas le rond) affiche les nerfs');
+    await pg.close();
+  });
+
+  // ---------- R1. Replier le panneau des couches ----------
+  await section(r, 'R1', async () => {
+    const { page: pg } = await ouvrirAppli(nav, url);
+    const zone = () => pg.evaluate(() => window.__anatomie.zoneLibre ? window.__anatomie.zoneLibre() : null);
+    await ui.region(pg, 'membre-superieur');
+    const z0 = await zone();
+    const b = await pg.evaluate(() => { const e = document.getElementById('b-couches'); if (!e) return null; const r2 = e.getBoundingClientRect(); return [Math.round(r2.width), Math.round(r2.height)]; });
+    r.ok(b && b[0] >= 44 && b[1] >= 44, 'un bouton d’au moins 44 × 44 px replie le panneau des couches', JSON.stringify(b));
+    if (!b) return;
+    await pg.click('#b-couches'); await attendre(1000);
+    const z1 = await zone();
+    const replie = await pg.evaluate(() => !document.getElementById('couches').offsetWidth);
+    r.ok(replie && z0 && z1 && z1.d > z0.d + 150, 'replié : le panneau disparaît et la zone libre s’élargit', JSON.stringify([z0, z1]));
+    const coins = await pg.evaluate(() => {
+      const a = window.__anatomie, bt = a.boiteRegion(), z = a.zoneLibre(); let g = 1e9, d = -1e9, h = 1e9, bas = -1e9;
+      for (const x of [bt[0][0], bt[1][0]]) for (const y of [bt[0][1], bt[1][1]]) for (const zz of [bt[0][2], bt[1][2]]) {
+        const v = new THREE.Vector3(x, y, zz).project(a.camera), px = (v.x + 1) / 2 * innerWidth, py = (1 - v.y) / 2 * innerHeight;
+        g = Math.min(g, px); d = Math.max(d, px); h = Math.min(h, py); bas = Math.max(bas, py);
+      }
+      return { ok: g >= z.g - 2 && d <= z.d + 2 && h >= z.h - 2 && bas <= z.b + 2, centre: Math.round((g + d) / 2), rect: [g, d, h, bas].map(Math.round), z };
+    });
+    r.ok(coins.ok && Math.abs(coins.centre - (z1.g + z1.d) / 2) < 30, 'replié : la région est recadrée dans la zone élargie', JSON.stringify(coins));
+    await pg.reload({ waitUntil: 'load' });
+    await pg.waitForFunction(() => window.__anatomie && window.__anatomie.pret, { timeout: 60000 });
+    await ui.entrer(pg);
+    r.ok(await pg.evaluate(() => !document.getElementById('couches').offsetWidth), 'le panneau reste replié après rechargement');
+    await pg.click('#b-couches'); await attendre(800);
+    const z2 = await zone();
+    r.ok(await pg.evaluate(() => document.getElementById('couches').offsetWidth > 100) && z2.d === z0.d, 'déplié : le panneau revient avec la zone libre d’origine', JSON.stringify(z2));
+    await pg.close();
+  });
+
   // ---------- N4. Un fichier de région n'est téléchargé qu'une fois ----------
   await section(r, 'N4', async () => {
     const srv = await demarrerServeur(); // origine neuve : rien en cache

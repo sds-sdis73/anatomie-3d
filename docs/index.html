@@ -10,7 +10,7 @@
 <link rel="apple-touch-icon" href="icone-180.png">
 <link rel="icon" href="icone-180.png">
 <title>Anatomie 3D</title>
-<link rel="stylesheet" href="style.css?v=4">
+<link rel="stylesheet" href="style.css?v=5">
 </head>
 <body class="sur-accueil">
 <canvas id="scene"></canvas>
@@ -24,6 +24,7 @@
   <button id="b-accueil" class="retour">‹ Accueil</button>
   <div id="titre"><span id="titre-region">Corps entier</span> <small id="titre-sous">· appareil locomoteur</small></div>
   <div class="icos">
+    <button class="ico actif" id="b-couches" title="Masquer le panneau des couches" aria-label="Masquer le panneau des couches" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M12 3.5 L21 8 L12 12.5 L3 8 Z"/><path d="M3 12 L12 16.5 L21 12"/><path d="M3 16 L12 20.5 L21 16"/></svg></button>
     <button class="ico" data-panneau="p-recherche" title="Rechercher" aria-label="Rechercher"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 L21 21"/></svg></button>
     <button class="ico" data-panneau="p-vues" title="Vues enregistrées" aria-label="Vues enregistrées"><svg viewBox="0 0 24 24"><path d="M12 3.2 L14.6 8.9 L20.8 9.5 L16.1 13.6 L17.5 19.8 L12 16.6 L6.5 19.8 L7.9 13.6 L3.2 9.5 L9.4 8.9 Z"/></svg></button>
     <button class="ico" data-panneau="p-reglages" title="Réglages" aria-label="Réglages"><svg viewBox="0 0 24 24"><path d="M4 7 H20 M4 17 H20"/><circle cx="9" cy="7" r="2.4" class="plein"/><circle cx="15" cy="17" r="2.4" class="plein"/></svg></button>
@@ -244,6 +245,6 @@
 
 <script src="vendor/three.min.js"></script>
 <script src="vendor/OrbitControls.js"></script>
-<script src="app.js?v=6"></script>
+<script src="app.js?v=7"></script>
 </body>
 </html>
