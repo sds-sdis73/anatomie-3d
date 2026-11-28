@@ -365,7 +365,7 @@
     fragmentShader: ['precision mediump float;', 'uniform float sombre; varying vec3 vN;',
       'void main() {',
       '  float b = 1.0 - abs(normalize(vN).z); b = b * b;',
-      '  float a = mix(0.72, 0.95, b * b) * mix(1.0, 0.3, sombre);',
+      '  float a = sombre > 0.5 ? mix(0.04, 0.4, b * b) : mix(0.72, 0.95, b * b);', // sur fond sombre : surtout le contour
       '  vec3 c = mix(vec3(1.0), vec3(0.8, 0.82, 0.85), b * b * b * (1.0 - sombre));',
       '  gl_FragColor = vec4(c * a, a);',
       '}'].join('\n'),

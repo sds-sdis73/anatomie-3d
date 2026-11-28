@@ -1,13 +1,14 @@
 // Captures de contrôle du rendu (os, muscles, coupe), aux cadrages des captures de référence (conception/reference-iphone/).
-// Usage : node captures-rendu.mjs <suffixe> [dossier]   → conception/captures-rendu-v3/<vue>-<suffixe>.png
+// Usage : node captures-rendu.mjs <suffixe> [dossier] [--sombre]   (--sombre : réglage « Fond sombre » activé)   → conception/captures-rendu-v3/<vue>-<suffixe>.png
 // Utilise le serveur et le navigateur des tests (tests/node_modules).
 import fs from 'fs';
 import path from 'path';
 import { demarrerServeur, lancerNavigateur, ouvrirAppli, attendre, RACINE } from '../tests/commun.mjs';
 import { ui } from '../tests/interface.mjs';
 
-const suffixe = process.argv[2] || 'apres';
-const SORTIE = path.join(RACINE, process.argv[3] || 'conception/captures-rendu-v3');
+const args = process.argv.slice(2).filter(a => a !== '--sombre'), sombre = process.argv.indexOf('--sombre') > 0;
+const suffixe = args[0] || 'apres';
+const SORTIE = path.join(RACINE, args[1] || 'conception/captures-rendu-v3');
 fs.mkdirSync(SORTIE, { recursive: true });
 
 const VUES = [
@@ -21,7 +22,8 @@ const VUES = [
 const srv = await demarrerServeur();
 const nav = await lancerNavigateur();
 try {
-  const { page } = await ouvrirAppli(nav, srv.url, { tactile: false, accueil: true });
+  const { page } = await ouvrirAppli(nav, srv.url, { tactile: false, accueil: true,
+    avantChargement: sombre ? pg => pg.evaluateOnNewDocument(() => localStorage.setItem('anatomie3d.fondSombre', '1')) : null });
   let region = null;
   for (const v of VUES) {
     if (v.region !== region) { await ui.region(page, v.region); region = v.region; }
